@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>포스트모템 01: 폐쇄망 Kubernetes 이미지 패치 흐름과 개선 설계</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1420);--ink:light-dark(#0c2140,#eaf2fc);--mut:light-dark(#4a5f7d,#a3b6cf);--rule:light-dark(#cddbee,#2a3d57);--pan:light-dark(#eaf2fd,#132033);--red:light-dark(#c8201a,#ff7b74);--l:#1f6feb;--mono:"JetBrains Mono",Consolas,"Noto Sans KR",monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Figtree,"Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:break-word;overflow-x:clip}
+section{padding:clamp(28px,4vw,56px) max(5vw,16px)}section>div{max-width:1240px;margin:auto}.pan{background:var(--pan)}
+h1{font-size:clamp(32px,4.4vw,48px)}h1,h2,h3{line-height:1.15;margin:0 0 .5em}p{max-width:72ch;margin:0 0 1em}code{font:500 .9em var(--mono);overflow-wrap:anywhere}
+button,select{font:inherit;color:inherit;background:var(--bg);border:2px solid var(--ink);border-radius:8px;min-height:44px;padding:6px 14px;cursor:pointer;max-width:100%}button:disabled{opacity:.35}
+:focus-visible{outline:3px solid #4d94ff;outline-offset:2px}[hidden]{display:none!important}
+#line,#mini ol{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+#line li{position:relative;padding:44px 12px 0 0;cursor:pointer}#line li::before{content:"";position:absolute;top:12px;left:0;right:0;height:10px;background:var(--l)}#line li:last-child::before{display:none}
+#line button{position:absolute;top:0;left:0;width:34px;height:34px;min-height:0;padding:0;border-radius:50%;border:5px solid var(--l);font-weight:800;font-size:14px}
+#line .cur button{background:var(--ink);color:var(--bg);border-color:var(--ink)}#line .stop::before,#line .off::before{background:var(--rule)}#line .stop button{background:var(--red);border-color:var(--red);color:var(--bg)}#line .off{opacity:.5}
+#line b,#line small,#line code{display:block}#line small{font-size:13px;color:var(--mut)}#line code{font-size:13px;margin-bottom:8px}
+#det{background:var(--pan);border-top:6px solid var(--l);padding:20px;margin:24px 0 0}.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:12px 0}.trio small{display:block;color:var(--mut)}#res{color:var(--red);font-weight:600}
+#tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 4px 10px}#tabs button{flex:none;border-width:1px}#tabs .v{background:var(--ink);color:var(--bg)}#tabs .d::after{content:" ✓"}
+#mini{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0 10px;border-bottom:1px solid var(--rule);margin-bottom:22px}#mini ol{margin:0}
+#mini li{position:relative;padding:28px 4px 0 0;font-size:13px;line-height:1.3;color:var(--mut)}#mini li::before{content:"";position:absolute;top:8px;left:0;right:0;height:6px;background:var(--rule)}#mini li:last-child::before{display:none}
+#mini i{position:absolute;top:0;left:0;width:22px;height:22px;border-radius:50%;border:4px solid var(--rule);background:var(--bg)}#mini .f::before{background:var(--l)}#mini .f i,#mini .now i{background:var(--l);border-color:var(--l)}#mini .now i{border-color:var(--ink)}#mini .now{color:var(--ink);font-weight:800}
+.code{border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:#0d1f38;color:#eaf2fc;margin:0 0 18px;max-width:900px}.code div{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 6px 0 14px;font-size:14px}.code pre{margin:0;padding:4px 14px 14px;overflow:auto;max-height:440px;font:500 14px/1.6 var(--mono)}.code .cp{background:#d6e6fd;color:#0c2140;border:0;min-height:34px}.out{background:var(--pan);color:var(--ink)}
+.see{font-weight:600;margin-bottom:.4em}.note{background:var(--pan);border-radius:8px;padding:14px 16px;margin:0 0 18px;max-width:900px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:0 0 20px}th,td{text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--rule)}
+@media(max-width:900px){.trio{grid-template-columns:1fr;gap:10px}}
+.smap{overflow-x:auto;margin:18px 0}.sg{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px 92px;min-width:660px;max-width:1040px;padding:4px 44px}
+.sg svg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}.sg path{fill:none;stroke-width:2;stroke:light-dark(#7a8698,#93a1b5)}.sg path.u{stroke:var(--l)}.sg path.a.ln{stroke-dasharray:5 4}
+.sc{border:1px solid var(--rule);border-radius:10px;padding:12px 14px;background:var(--bg)}.sc.w{grid-column:1/-1}.sc b{font-size:16px;line-height:1.5;margin-right:8px;white-space:nowrap}.sc small{display:inline-block;color:var(--mut);font-size:14px;line-height:1.5}
+.sr{display:block;margin-top:7px;padding:4px 9px;border-radius:6px;font:500 14px/1.55 var(--mono);overflow-wrap:anywhere;color:var(--ink);background:color-mix(in srgb,var(--l) 15%,var(--bg))}.sr.a{background:light-dark(#eef1f6,#263143)}
+.tx .sr{font:500 15px/1.55 Figtree,"Noto Sans KR",sans-serif}.smap.pick path:not(.on){opacity:.13}.smap.pick path.on{stroke-width:3}.smap.pick .sr.on{box-shadow:0 0 0 2px var(--l);font-weight:700}
+.walk .sc.dim{opacity:.4}.walk .sc.cur{box-shadow:0 0 0 3px var(--l)}.walk .sr.on{box-shadow:0 0 0 2px var(--l);font-weight:700}.walk .sr.dim{opacity:.4}.walk path.off{display:none}.walk path.was{opacity:.4}.walk path.on{stroke-width:3}.walk [data-n].pt{background:color-mix(in srgb,var(--l) 28%,var(--bg));border-radius:4px;padding:0 4px}
+.st .sg{gap:12px 92px}.st .sc{padding:7px 12px;border-style:dashed}.st .sc b,.st small{color:var(--mut);font-weight:500}.st .sc em{font-style:normal;font-size:13px;float:right;line-height:1.9;color:var(--mut)}.st .sr{margin-top:5px}
+.st .ok,.st .now{border-style:solid}.st .sc.ok b,.st .sc.now b{color:var(--ink);font-weight:700}.st .now{border:2px solid var(--l);background:color-mix(in srgb,var(--l) 7%,var(--bg))}.st .sc.now em{color:var(--ink);font-weight:700}.st .x{border:2px solid var(--red)}.st .sc.x b,.st .sc.x em{color:var(--red);font-weight:700}
+.ty{display:table;margin:0 0 6px;padding:1px 9px;border:1.5px solid #4a7de0;border-radius:99px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);background:var(--bg)}.ty.c{background:#2f5cb3;border-color:#2f5cb3;color:#fff}.ty.p{border-color:transparent;background:light-dark(#dde3ee,#33415a)}.ty.f{border-style:dashed;border-color:light-dark(#7a8698,#93a1b5)}
+.wy{display:block;margin-top:10px;padding-top:8px;border-top:1px solid var(--rule);font-size:15px;line-height:1.6;color:var(--ink)}.wy i{display:block;font-style:normal;font-size:13px;color:var(--mut)}.st .ty,.st .wy{display:none}
+.tyl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;align-items:baseline;margin:0 0 18px;font-size:15px;line-height:1.6}.tyl .ty{margin:0}.tyl dd{margin:0}
+.lg{display:flex;flex-wrap:wrap;gap:6px 24px;font-size:15px;color:var(--mut)}.lg span::before{content:"";display:inline-block;width:30px;vertical-align:middle;margin-right:8px;border-top:2px solid var(--l)}.lg .a::before{border-top:2px dashed light-dark(#7a8698,#93a1b5)}
+.wkw{display:grid;grid-template-columns:380px minmax(0,1fr);gap:28px;align-items:start}.wk{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0;max-height:100vh;overflow:auto}
+.wkb{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 10px}.wkb button{min-width:33px;min-height:40px;padding:4px 7px;border-width:1px;text-align:center;font-weight:600}.wkb .v{background:#2f5cb3;border-color:#2f5cb3;color:#fff}
+.wkd{border-top:4px solid var(--l);background:var(--pan);padding:14px 18px;margin:0 0 10px}.wkd h3{font-size:19px;margin:0 0 .5em}.wkd p{margin:0 0 .7em}.wkd details{margin:0;font-size:15px}.wkd dl{margin:6px 0 0}.wkd dt{margin-top:8px;font-size:14px;color:var(--mut)}.wkd dd{margin:0;line-height:1.6}.wkd .b{color:var(--red)}
+.wn{display:flex;gap:8px}.wn button{flex:1;border-width:1px;min-height:42px}.wkw .sc[data-go]{cursor:pointer}
+@media(max-width:1000px){.wkw{display:block}.wk{border-bottom:1px solid var(--rule);margin-bottom:16px}}
+@media(max-width:600px){.wkb button{min-width:29px;padding:4px 5px}.wkd{padding:10px 14px;font-size:15px}.wkd h3{font-size:17px}}
+section#lab article{max-width:1240px}#lab article>*{max-width:900px}#lab article>.cm{max-width:none}
+.cm{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start;margin:0 0 18px}.cm>.code{margin:0;min-width:0}
+.cp-map{font-size:15px;line-height:1.55}.cp-map span{display:block}.cp-map .h{color:var(--mut);font-size:14px}.cp-map .n{font-weight:700}.cp-map .n i{font-style:normal;white-space:nowrap}.cp-map .d{margin-top:4px}
+.cp-map svg{display:block;width:100%;max-width:320px;height:auto;overflow:visible}.cp-map.s{display:grid;grid-template-columns:92px minmax(0,1fr);gap:14px;align-items:start}.cp-map:not(.s) .t{margin-top:8px}
+.cp-map rect{fill:var(--bg);stroke:var(--rule);stroke-width:1}.cp-map text{fill:var(--mut);font-size:13px;font-weight:500}.cp-map.s rect{stroke-width:2.5}
+.cp-map .do rect{fill:#2f5cb3;stroke:#2f5cb3}.cp-map .do text{fill:#fff;font-weight:700}
+.cp-map .see rect,.cp-map .ref rect{stroke:#4a7de0;stroke-width:2;fill:light-dark(#dfe9ff,#2b3d60)}.cp-map .see text,.cp-map .ref text{fill:var(--ink);font-weight:700}
+.cp-map.s .see rect{stroke-width:4}.cp-map .gone rect{stroke:#4a7de0;stroke-width:2;stroke-dasharray:5 4}.cp-map.s .gone rect{stroke-width:4;stroke-dasharray:9 7}.cp-map .gone text{fill:var(--ink);text-decoration:line-through}
+.cp-map path{fill:none;stroke:#4a7de0;stroke-width:2}.cp-map path.no{stroke:var(--red);stroke-dasharray:5 4}
+@media(max-width:1000px){.cm{grid-template-columns:1fr;gap:10px}.cp-map{order:-1}.cp-map:not(.s){display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:center}}
+@media(max-width:600px){.cp-map:not(.s){grid-template-columns:1fr;gap:4px}}
+
+.meta-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px}
+.tag{display:inline-block;padding:4px 12px;border-radius:99px;border:1px solid var(--rule);background:var(--pan);font-size:13px;font-weight:600;line-height:1.4;color:var(--ink)}
+.sub-nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 22px;font-size:14px}
+.sub-nav a{color:var(--l);font-weight:600;text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--l) 40%,transparent);padding-bottom:1px}
+.sub-nav a:hover{border-bottom-color:var(--l)}
+#line li{padding:44px 16px 0 0}#line small{margin-top:6px}#line code{margin-bottom:4px}
+#det{border-radius:0 0 10px 10px;padding:22px 24px}#res:empty{display:none}
+.btn-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.wkd{border-radius:0 0 10px 10px}
+section h2{margin:0 0 14px}
+section h3{margin:28px 0 12px}
+#lab{border-top:1px solid var(--rule)}
+#lab article h3{margin:0 0 14px}
+.wkd h3{margin:0 0 .5em}
+.smap-sec .smap{margin:20px 0 10px}
+.smap-sec .lg{margin:8px 0 26px 44px}
+.wkw .wk{padding:36px 0 12px}
+.wkw .lg{margin:0 0 10px 44px}
+.wkw .smap{margin:0 0 16px}
+#tabs{padding:4px 0 12px;margin-bottom:4px}
+#mini{padding:14px 0 14px;margin-bottom:26px}
+#mini #say{margin:12px 0 0;font-size:15px;color:var(--ink)}
+.step-box{background:var(--pan);border-left:4px solid var(--l);border-radius:0 8px 8px 0;padding:13px 18px;margin:0 0 18px;max-width:900px}
+.step-box p{margin:0 0 6px;font-size:15px}
+.step-box p:last-child{margin:0}
+.step-box .cd{font-size:13px;color:var(--mut);font-family:var(--mono)}
+#lab article>.smap.st{max-width:900px;background:var(--pan);border:1px solid var(--rule);border-radius:10px;padding:14px 4px;margin:16px 0 24px}
+.st .sg{min-width:600px;padding:4px 36px}
+.st .sc{background:var(--bg)}
+.st .sc.now{background:color-mix(in srgb,var(--l) 7%,var(--bg))}
+.cm-legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mut);margin:0 0 16px}
+.cm-legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.cm-legend .ldo::before{background:#2f5cb3;border:1.5px solid #2f5cb3}
+.cm-legend .lsee::before{background:light-dark(#dfe9ff,#2b3d60);border:1.5px solid #4a7de0}
+.cm-legend .lgone::before{background:var(--bg);border:1.5px dashed #4a7de0}
+.warn{border-left:4px solid var(--red);background:color-mix(in srgb,var(--red) 7%,var(--bg));border-radius:0 8px 8px 0;padding:13px 18px;margin:0 0 18px;max-width:900px}
+.callout{border-left:4px solid var(--l);background:var(--pan);border-radius:0 8px 8px 0;padding:13px 18px;margin:0 0 18px;max-width:900px}
+.note{padding:14px 18px}
+.qcard{border:1px solid var(--rule);border-radius:10px;padding:18px 20px;margin:0 0 14px;background:var(--bg);max-width:900px}
+.qcard p{font-weight:600;margin:0 0 12px}
+.qopts{display:flex;flex-direction:column;gap:8px}
+.qopts button{text-align:left;border-width:1px;min-height:42px;padding:9px 14px;font-size:15px;transition:background .15s,border-color .15s}
+.qopts button:hover{background:var(--pan);border-color:var(--l)}
+.qopts button.ok{border-color:var(--l);background:color-mix(in srgb,var(--l) 14%,var(--bg));font-weight:700}
+.qopts button.no{border-color:var(--red);background:color-mix(in srgb,var(--red) 10%,var(--bg))}
+.qmsg{margin:10px 0 0;font-size:14px;color:var(--mut)}
+.qmsg:empty{display:none}
+.qmsg.ok{color:var(--l);font-weight:600}
+.qmsg.no{color:var(--red);font-weight:600}
+.ctrls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 0}
+.ctrls label{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px 10px;font-weight:600;max-width:100%}
+.ctrls select{min-width:0;max-width:100%}
+#lab .ctrls{margin-top:24px;padding-top:18px;border-top:1px solid var(--rule)}
+#lab .ctrls label{padding:6px 14px;border:1px solid var(--rule);border-radius:8px;min-height:44px;cursor:pointer;font-weight:500;gap:8px;background:var(--pan)}
+.theme-btn{margin-left:auto;border-width:1px;font-size:14px;min-height:38px;padding:4px 14px}
+.tbl{overflow-x:auto;margin:0 0 22px}.tbl table{margin:0}
+thead th{border-bottom:2px solid var(--rule);padding:12px 16px 12px 0}
+tbody td{padding:11px 16px 11px 0}
+@media(max-width:1000px){.smap-sec .lg,.wkw .lg{margin-left:0}.wkw .wk{padding:12px 0;position:static;max-height:none}}
+@media(max-width:900px){#line li{padding:42px 8px 0 0}#line small,#line code{display:none}#line b,#mini ol li{font-size:clamp(11px,2.8vw,14px);letter-spacing:-.02em;line-height:1.35}#mini ol li{padding-right:4px}}
+@media(max-width:760px){#mini{position:static}}
+@media(max-width:520px){#line button{width:28px;height:28px;border-width:4px;font-size:12px}#line li::before{top:10px;height:8px}#line li{padding:36px 4px 0 0}#det{padding:16px}}
+
+</style>
+</head>
+<body>
+
+<section>
+<div>
+<div class="meta-bar"><span class="tag">Day 2 포스트모템 01</span><span class="tag">Air-gapped K8s</span><span class="tag">nerdctl · Nexus · kubectl</span><span class="tag">Before vs After</span><button type="button" class="theme-btn" id="themeBtn">테마 전환</button></div>
+<h1>폐쇄망 Kubernetes 이미지 패치 포스트모템</h1>
+<p>외부망이 차단된 환경에서 Push(:50000)와 Pull(:55000) 주소가 분리된 Nexus를 거쳐 두 Deployment를 교체한 절차를 처리 순서대로 분해하고, 명령형 패치의 GitOps Drift 리스크와 digest 스냅샷 기반 CLI 개선 설계를 정리한다.</p>
+<div class="sub-nav"><a href="./01-airgap-image-patch-postmortem.md">Markdown 원문 보기</a><a href="./02-gitops-harbor-401-postmortem.html">포스트모템 02 (GitOps/Harbor 401)</a><a href="../architecture/airgap-deploy-flow.html">전체 아키텍처 다이어그램</a></div>
+
+<div class="ctrls">
+<label for="miss">장애 시뮬레이션 <select id="miss"></select></label>
+</div>
+<ol id="line"></ol>
+<div id="det" aria-live="polite">
+<h2 id="dt"></h2>
+<div class="trio">
+<div><small>입력</small><code id="d1"></code></div>
+<div><small>참조 리소스</small><code id="d2"></code></div>
+<div><small>출력</small><code id="d3"></code></div>
+</div>
+<p id="why"></p>
+<p id="res"></p>
+<div class="btn-row">
+<button type="button" id="pv">이전</button>
+<button type="button" id="nx">다음</button>
+<button type="button" id="mk"></button>
+</div>
+</div>
+</div>
+</section>
+
+<section class="pan smap-sec">
+<div>
+<h2>누가 언제 움직이는가 (역할 분리)</h2>
+<p>왼쪽은 디스크나 클러스터에 저장된 상태, 오른쪽은 실제로 동작하는 프로그램이다. 처리 순서(①→⑤)에 따라 누가 무엇을 읽고 전달하는지 확인한다.</p>
+<dl class="tyl">
+<dt><span class="ty b">k8s 기본 리소스</span></dt><dd>쿠버네티스가 기본 API로 제공하는 리소스(Deployment, Pod, Secret 등)</dd>
+<dt><span class="ty c">커스텀 리소스(CRD)</span></dt><dd>별도 컨트롤러가 확장 API로 관리하는 리소스(Application, SealedSecret 등)</dd>
+<dt><span class="ty p">프로그램</span></dt><dd>요청을 처리하거나 상태를 동기화하는 실행 주체(CLI, 컨트롤러, 런타임, 레지스트리)</dd>
+<dt><span class="ty f">파일</span></dt><dd>디스크나 저장소에 정적으로 보관되는 산출물·설정 파일(tar, YAML, config.toml)</dd>
+</dl>
+<div class="smap tx" role="img" aria-label="폐쇄망 이미지 패치의 저장 대상과 실행 프로그램 역할 분리"><div class="sg">
+<div class="sc"><span class="ty f">파일</span><b>① tar 파일 · 백업 YAML</b><small>반입 산출물과 변경 전 스펙 보관</small>
+<span class="sr u" data-id="w.tar" data-to="w.nerd m">전달: pipeline-api.tar, react-app.tar</span>
+<span class="wy"><i>왜 따로 있는가</i>작업 노드 로컬에 고정된 파일이어야 전송 무결성(sha256) 검증과 롤백 기준 확보가 가능하다.</span></div>
+
+<div class="sc"><span class="ty p">프로그램</span><b>② nerdctl (작업 노드)</b><small>tar 적재·재태깅·:50000 Push 수행</small>
+<span class="sr u" data-id="w.nerd" data-to="w.nx r 0">Push 요청: nexus.example.com:50000</span>
+<span class="wy"><i>왜 따로 있는가</i>nerdctl load는 작업 노드 로컬 캐시에만 적재되며 워커 노드로 자동 복제되지 않는다. 그래서 Nexus Push가 필수다.</span></div>
+
+<div class="sc w"><span class="ty p">프로그램</span><b>③ Nexus (:50000 / :55000)</b><small>쓰기·읽기 포트를 분리한 사설 저장소</small>
+<span class="sr a" data-id="w.nx" data-to="w.kube r 1">이미지 제공: nexus.example.com:55000 (읽기 전용 Pull 엔드포인트)</span>
+<span class="wy"><i>왜 따로 있는가</i>업로드 권한이 있는 Push 포트(:50000)와 워커 노드 읽기 전용 Pull 포트(:55000)를 분리해 권한과 트래픽을 통제한다.</span></div>
+
+<div class="sc"><span class="ty b">k8s 기본 리소스</span><b>④ Deployment (svc-app)</b><small>목표 이미지 주소와 레플리카 상태 선언</small>
+<span class="sr u" data-id="w.dep" data-to="w.kube m">선언 이미지: :55000/svc-app/*:tag</span>
+<span class="wy"><i>왜 따로 있는가</i>kubectl이나 Argo CD는 Deployment의 desired state만 갱신하며, 실제 컨테이너 이미지를 직접 다운로드하지 않는다.</span></div>
+
+<div class="sc"><span class="ty p">프로그램</span><b>⑤ kubelet + containerd (워커 노드)</b><small>Deployment 변경을 감지해 :55000에서 Pull·기동</small>
+<span class="sr a" data-id="w.kube">수신 및 실행: Pod 스펙 조회 → :55000 Pull → 컨테이너 기동</span>
+<span class="wy"><i>왜 따로 있는가</i>클러스터 제어 평면(kube-apiserver)과 실제 실행 노드가 분리되어 있어, 이미지 Pull과 인증은 각 워커 노드의 containerd가 수행한다.</span></div>
+</div></div>
+<p class="lg"><span>직접 같은 값·경로로 연결</span><span class="a">프로그램이 자동으로 조회·반영</span></p>
+<h3>합치면 생기는 문제</h3>
+<div class="tbl"><table>
+<thead><tr><th>합치거나 생략한 경우</th><th>발생하는 문제</th></tr></thead>
+<tbody>
+<tr><td>Push(:50000)와 Pull(:55000) 구분 생략</td><td>Deployment에 :50000을 적으면 워커 노드 Pull이 거부되고, :55000으로 Push하면 쓰기 권한 오류로 실패한다.</td></tr>
+<tr><td>작업 노드 <code>nerdctl load</code>만 하고 Push 생략</td><td>이미지가 작업 노드 로컬에만 남아 워커 노드 스케줄링 시 <code>ImagePullBackOff</code>가 발생한다.</td></tr>
+<tr><td>CLI <code>kubectl set image</code>와 Argo CD(<code>selfHeal: true</code>) 혼용</td><td>Git 상태와 클러스터 상태가 어긋나는 Drift가 발생하고 Argo CD가 구버전으로 자동 원복한다.</td></tr>
+<tr><td>변경 전 digest 스냅샷 없이 <code>kubectl rollout undo</code> 의존</td><td>연속 2회 실패한 패치가 들어가면 직전 리비전도 실패 버전이라 정상 버전으로 돌아가지 못한다.</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section>
+<div>
+<h2>값의 연결과 번호별 따라가기</h2>
+<p>왼쪽 열은 반입·Push 경로, 오른쪽 열은 백업·Pull 경로이며 위에서 아래로 1번부터 7번까지 처리 순서대로 읽는다. "다음"을 누르면 번호에 맞춰 상자와 값 연결선이 이어진다.</p>
+<div class="wkw" id="wkw">
+<div class="wk"></div>
+<div>
+<p class="lg"><span>직접 같은 값으로 적음</span><span class="a">프로그램이 자동으로 적음</span></p>
+<div class="smap" id="ky" role="group" tabindex="0" aria-label="폐쇄망 이미지 패치의 값 연결 구조"><div class="sg">
+<div class="sc w" data-b="tar"><span class="ty f">파일</span><b>1. 이미지 tar 파일</b><small>SFTP로 작업 노드에 반입한 아카이브</small>
+<span class="sr u" data-id="tar.f" data-to="loc.src l 0">file: /root/patch-work/pipeline-api.tar</span>
+<span class="sr u" data-id="tar.sha">checksum: sha256sum 검증 대상 (개선안)</span></div>
+
+<div class="sc" data-b="loc"><span class="ty p">프로그램</span><b>2. nerdctl 로컬 저장소</b><small>tar 내부 원본 이미지 이름을 확인</small>
+<span class="sr a" data-id="loc.src" data-to="push.ref l 1">harbor.example.com/app/pipeline-api:20261006-164837</span></div>
+
+<div class="sc" data-b="bak"><span class="ty f">파일</span><b>3. 백업 YAML · 스냅샷</b><small>패치 전 이미지와 digest를 고정 보관</small>
+<span class="sr a" data-id="bak.img" data-to="dep.img r 0">deployment-before-patch.yaml (이전 image/digest)</span></div>
+
+<div class="sc" data-b="push"><span class="ty p">프로그램</span><b>4. Nexus Push (:50000)</b><small>작업 노드에서 새 이미지를 등록</small>
+<span class="sr u" data-id="push.ref" data-to="pull.ref m">nexus.example.com:50000/svc-app/pipeline-api:20261006-164837</span></div>
+
+<div class="sc" data-b="pull"><span class="ty p">프로그램</span><b>5. Nexus Pull (:55000)</b><small>워커 노드에 이미지를 읽기 전용 제공</small>
+<span class="sr u" data-id="pull.ref" data-to="dep.img r 1">nexus.example.com:55000/svc-app/pipeline-api:20261006-164837</span></div>
+
+<div class="sc w" data-b="dep"><span class="ty b">k8s 기본 리소스</span><b>6. Deployment(svc-app-pipeline-api)</b><small>컨테이너 이름과 Pull 이미지 주소를 선언</small>
+<span class="sr u" data-id="dep.con">containers[0].name: pipeline-api</span>
+<span class="sr u" data-id="dep.img" data-to="pod.img r 0">image: nexus.example.com:55000/svc-app/pipeline-api:20261006-164837</span></div>
+
+<div class="sc w" data-b="pod"><span class="ty b">k8s 기본 리소스</span><b>7. 새 Pod (containerd Pull)</b><small>실제 적재된 digest와 Ready 상태 확인</small>
+<span class="sr a" data-id="pod.img">status.containerStatuses[0].imageID: ...@sha256:...</span></div>
+</div></div>
+</div>
+</div>
+<h3>서로 같아야 하는 값 전체 표</h3>
+<div class="tbl"><table>
+<thead><tr><th>연결 항목</th><th>한쪽 값</th><th>다른 쪽 값</th><th>다르면 생기는 일</th></tr></thead>
+<tbody>
+<tr><td>원본 이미지 참조</td><td><code>nerdctl images</code> 출력 원본 태그</td><td><code>nerdctl tag &lt;원본&gt;</code> 첫 인자</td><td><code>image not found</code>로 재태깅 실패</td></tr>
+<tr><td>레지스트리 경로·태그</td><td>Nexus Push(<code>:50000</code>)의 <code>/svc-app/pipeline-api:20261006-164837</code></td><td>Nexus Pull(<code>:55000</code>)의 <code>/svc-app/pipeline-api:20261006-164837</code></td><td>태그 불일치로 <code>manifest unknown</code> 발생</td></tr>
+<tr><td>포트 분리</td><td><code>nerdctl push</code> 대상 <code>:50000</code></td><td>Deployment <code>image</code> 대상 <code>:55000</code></td><td>Push 거부 또는 워커 노드 Pull 연결 실패</td></tr>
+<tr><td>컨테이너 이름</td><td>Deployment <code>containers[*].name</code></td><td><code>kubectl set image</code>의 <code>pipeline-api=...</code></td><td><code>unable to find container named ...</code> 오류</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section id="lab">
+<div>
+<h2>단계별 수행 절차 (Before) 및 개선 설계 (After)</h2>
+<p>당시 수행한 명령어와 검증 출력을 단계별로 정리하고, 마지막 단계에서 Day 5~6 자동화 CLI 스펙(After)을 대조한다. 각 단계 제목 아래 지도에서 현재 위치와 이어지는 값을 바로 확인할 수 있다.</p>
+<p class="cm-legend"><span class="ldo">만들거나 바꾸는 부분</span><span class="lsee">확인하거나 가리키는 부분</span><span class="lgone">삭제하거나 없는 부분</span></p>
+<div id="tabs"></div>
+<div id="mini"><ol></ol><p id="say"></p></div>
+<article>
+<h3>1-1 이미지 tar 반입 및 변경 전 Deployment 백업</h3>
+<div class="step-box"><p>1번 tar 파일을 작업 노드에 반입하고, 6번 Deployment의 기존 스펙을 3번 백업 YAML로 저장한다.</p><p class="cd">실행 위치: k8s-deploy · 새로 접속 시 먼저 <code>cd /root/patch-work</code></p></div>
+<div class="smap st" aria-label="1-1 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 외부망이 차단된 작업 노드로 이미지 아카이브를 옮기고, 패치 실패 시 원복할 기준 스펙을 먼저 확보한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · SFTP 및 파일 확인</span><button type="button" class="cp">복사</button></div><pre tabindex="0">mkdir -p /root/patch-work
+# SFTP 세션: cd /root/patch-work &amp;&amp; put pipeline-api.tar &amp;&amp; put react-app.tar
+ls -lh /root/patch-work/pipeline-api.tar /root/patch-work/react-app.tar</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 1. tar 파일"><g class="do"><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>1. tar 파일</i></span><span class="d">작업 노드에 반입된 tar 파일 존재와 크기를 확인한다.</span></div></div></div>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · 컨텍스트 확인 및 백업 YAML 저장</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl config current-context
+kubectl get deployment -n svc-app \
+  svc-app-pipeline-api svc-app-react-app \
+  -o yaml &gt; /root/patch-work/deployment-before-patch.yaml</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 3. 백업·스냅샷. 확인하는 부분: 6. Deployment"><g class=""><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class="do"><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>3. 백업·스냅샷</i></span><span class="h">확인하는 부분</span><span class="n"><i>6. Deployment</i></span><span class="d">변경 전 Deployment 스펙을 로컬 백업 YAML로 저장한다.</span></div></div></div>
+<p class="see">기대 결과 (예시 값): 두 tar 파일 크기와 대상 컨텍스트, 백업 YAML 생성 확인</p>
+<div class="code out"><div class="ch"><span>예시 값</span></div><pre>-rw-r--r-- 1 root root 184M Oct  6 16:52 /root/patch-work/pipeline-api.tar
+-rw-r--r-- 1 root root  42M Oct  6 16:52 /root/patch-work/react-app.tar
+k8s-lab-context</pre></div>
+<p class="note"><b>포스트모템 지적.</b> 당시에는 <code>ls -lh</code>로 파일 크기만 확인해 전송 손상이나 파일 오반입을 검증하지 못했다. 개선안에서는 반입 직후 <code>sha256sum -c</code> 검증을 강제한다.</p>
+</article>
+<article>
+<h3>1-2 tar 적재, 원본 태그 확인 및 Nexus Push (:50000)</h3>
+<div class="step-box"><p>1번 tar를 2번 nerdctl 로컬에 적재해 원본 태그를 읽고, 4번 Nexus Push(:50000)에 등록해 5번 Pull(:55000)에서 조회 가능하게 만든다.</p><p class="cd">실행 위치: k8s-deploy · 작업 폴더 <code>/root/patch-work</code></p></div>
+<div class="smap st" aria-label="1-2 단계 현재 위치 지도"></div>
+<p><b>목적.</b> tar 파일명과 내부 이미지 이름이 다를 수 있으므로 실제 원본 태그를 확인한 뒤 사설 Nexus Push 엔드포인트에 업로드한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · tar 적재 및 원본 태그 확인</span><button type="button" class="cp">복사</button></div><pre tabindex="0">cd /root/patch-work
+nerdctl load -i pipeline-api.tar
+nerdctl load -i react-app.tar
+nerdctl images | grep 20261006</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 2. nerdctl. 확인하는 부분: 1. tar 파일"><g class="see"><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class="do"><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>2. nerdctl</i></span><span class="h">확인하는 부분</span><span class="n"><i>1. tar 파일</i></span><span class="d">tar를 적재하고 내부의 실제 원본 이미지 태그를 조회한다.</span></div></div></div>
+<p class="see">기대 결과 (예시 값): tar 내부 원본 Harbor 주소와 타임스탬프 태그 출력</p>
+<div class="code out"><div class="ch"><span>예시 값</span></div><pre>harbor.example.com/app/pipeline-api   20261006-164837   8a2f...   192MB
+harbor.example.com/app/react-app      20261006-164836   4c19...    44MB</pre></div>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · 재태깅 및 Nexus Push (:50000)</span><button type="button" class="cp">복사</button></div><pre tabindex="0">nerdctl tag harbor.example.com/app/pipeline-api:20261006-164837 \
+  nexus.example.com:50000/svc-app/pipeline-api:20261006-164837
+nerdctl tag harbor.example.com/app/react-app:20261006-164836 \
+  nexus.example.com:50000/svc-app/react-app:20261006-164836
+nerdctl login nexus.example.com:50000
+nerdctl push nexus.example.com:50000/svc-app/pipeline-api:20261006-164837
+nerdctl push nexus.example.com:50000/svc-app/react-app:20261006-164836</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 4. Push :50000. 확인하는 부분: 2. nerdctl"><g class=""><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class="see"><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class="do"><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>4. Push :50000</i></span><span class="h">확인하는 부분</span><span class="n"><i>2. nerdctl</i></span><span class="d">원본 태그를 Push 전용 주소(:50000)로 재태깅하고 업로드한다.</span></div></div></div>
+<p class="note"><b>동작 원리.</b> Push 포트(<code>:50000</code>)로 업로드된 레이어와 매니페스트는 Nexus 저장소에 기록되며, 동일한 경로·태그로 Pull 포트(<code>:55000</code>)에서 즉시 읽기 가능해진다.</p>
+</article>
+<article>
+<h3>1-3 Pull 포트(:55000) 지정 Deployment 이미지 교체</h3>
+<div class="step-box"><p>5번 Pull(:55000) 주소를 6번 Deployment에 반영한다. 3번 백업 파일은 실패 시 복구 기준으로 유지한다.</p><p class="cd">실행 위치: k8s-deploy · 네임스페이스 <code>svc-app</code></p></div>
+<div class="smap st" aria-label="1-3 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 작업 노드 업로드 경로(<code>:50000</code>)가 아닌 워커 노드 Pull 경로(<code>:55000</code>)를 두 Deployment에 지정해 롤링 업데이트를 트리거한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · Before 명령형 이미지 교체</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl set image deployment/svc-app-pipeline-api \
+  pipeline-api=nexus.example.com:55000/svc-app/pipeline-api:20261006-164837 \
+  -n svc-app
+kubectl set image deployment/svc-app-react-app \
+  react-app=nexus.example.com:55000/svc-app/react-app:20261006-164836 \
+  -n svc-app</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 6. Deployment. 확인하는 부분: 5. Pull :55000"><g class=""><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class="see"><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class="do"><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>6. Deployment</i></span><span class="h">확인하는 부분</span><span class="n"><i>5. Pull :55000</i></span><span class="d">Pull 주소(:55000)를 Deployment에 반영한다(비-GitOps 명령형).</span></div></div></div>
+<div class="warn"><b>GitOps Drift 경고.</b> <code>kubectl set image</code>는 클러스터 라이브 상태만 바꾼다. Argo CD가 <code>selfHeal: true</code>로 관리하는 워크로드라면 Git 선언과 충돌해 구버전으로 자동 원복된다.</div>
+</article>
+<article>
+<h3>1-4 롤아웃 상태, 이미지 태그, Pod 및 로그 검증</h3>
+<div class="step-box"><p>6번 Deployment 변경이 7번 새 Pod의 Pull·Ready·애플리케이션 로그까지 정상 이어졌는지 확인한다.</p><p class="cd">실행 위치: k8s-deploy · 네임스페이스 <code>svc-app</code></p></div>
+<div class="smap st" aria-label="1-4 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 롤아웃 완료 여부뿐 아니라 실제 적용된 <code>:55000</code> 이미지 주소와 신규 Pod의 런타임 로그를 교차 검증한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · 롤아웃 및 이미지 필드 검증</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl rollout status deployment/svc-app-pipeline-api -n svc-app
+kubectl rollout status deployment/svc-app-react-app -n svc-app
+kubectl get deployment -n svc-app \
+  svc-app-pipeline-api svc-app-react-app \
+  -o 'custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 확인하는 부분: 6. Deployment, 7. 새 Pod"><g class=""><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class="see"><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">확인하는 부분</span><span class="n"><i>6. Deployment</i>, <i>7. 새 Pod</i></span><span class="d">롤아웃 완료와 Deployment의 실제 IMAGE 필드를 확인한다.</span></div></div></div>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · Pod 상태 및 애플리케이션 로그 확인</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl get pods -n svc-app -o wide
+kubectl logs -n svc-app deployment/svc-app-pipeline-api --tail=100
+kubectl logs -n svc-app deployment/svc-app-react-app --tail=100</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 확인하는 부분: 7. 새 Pod"><g class=""><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class="see"><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">확인하는 부분</span><span class="n"><i>7. 새 Pod</i></span><span class="d">신규 Pod의 Ready 상태와 애플리케이션 로그를 검증한다.</span></div></div></div>
+<p class="see">기대 결과 (예시 값): 두 Deployment가 :55000 신규 태그로 롤아웃 완료</p>
+<div class="code out"><div class="ch"><span>예시 값</span></div><pre>deployment "svc-app-pipeline-api" successfully rolled out
+deployment "svc-app-react-app" successfully rolled out
+NAME                   IMAGE
+svc-app-pipeline-api   nexus.example.com:55000/svc-app/pipeline-api:20261006-164837
+svc-app-react-app      nexus.example.com:55000/svc-app/react-app:20261006-164836</pre></div>
+</article>
+<article>
+<h3>1-5 개선 설계 (After): digest 스냅샷 롤백 및 모드 분리 CLI 스펙</h3>
+<div class="step-box"><p>1번 sha256 검증 → 3번 패치 전 digest 스냅샷 저장 → 4번 Push 및 불변 digest 획득 → 6번 반영 → 7번 Waiting.Reason 조기 감지로 이어지는 자동화 스펙을 정의한다.</p><p class="cd">설계 대상: k8s-ops-automation CLI (Day 5~6 MVP 구현 기준)</p></div>
+<div class="smap st" aria-label="1-5 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 수동 태깅 오타, <code>rollout undo</code>의 연속 실패 한계, GitOps Drift 문제를 CLI 설계 단계에서 구조적으로 제거한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>개선안 CLI 설정 예시 (patch-spec.yaml — 파일만 만든 상태이며 아직 적용되지 않았다)</span><button type="button" class="cp">복사</button></div><pre tabindex="0">cat &lt;&lt;'EOF' &gt; /root/patch-work/patch-spec.yaml
+mode: direct # GitOps 관리 대상은 gitops 모드 사용 (CLI는 PR 생성까지만 수행)
+namespace: svc-app
+push_registry: nexus.example.com:50000
+pull_registry: nexus.example.com:55000
+targets:
+  - deployment: svc-app-pipeline-api
+    container: pipeline-api
+    tar: /root/patch-work/pipeline-api.tar
+    sha256: "&lt;expected-sha256-digest&gt;"
+EOF</pre></div><div class="cp-map"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 3. 백업·스냅샷"><g class="ref"><rect x="20" y="2" width="280" height="28" rx="6"/><text x="29" y="21">1. tar 파일</text></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/><text x="29" y="57">2. nerdctl</text></g><g class="do"><rect x="166" y="38" width="134" height="28" rx="6"/><text x="175" y="57">3. 백업·스냅샷</text></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/><text x="29" y="93">4. Push :50000</text></g><g class="ref"><rect x="166" y="74" width="134" height="28" rx="6"/><text x="175" y="93">5. Pull :55000</text></g><g class="ref"><rect x="20" y="110" width="280" height="28" rx="6"/><text x="29" y="129">6. Deployment</text></g><g class=""><rect x="20" y="146" width="280" height="28" rx="6"/><text x="29" y="165">7. 새 Pod</text></g><path d="M300 52.0H312V16.0H302M308 11.0L302 16.0L308 21.0"/><path d="M300 52.0H318V88.0H302M308 83.0L302 88.0L308 93.0"/><path d="M300 52.0H324V124.0H302M308 119.0L302 124.0L308 129.0"/></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>3. 백업·스냅샷</i></span><span class="d"><code>tar</code> → 1. tar 파일</span><span class="d"><code>pull_registry</code> → 5. Pull :55000</span><span class="d"><code>deployment</code> → 6. Deployment</span><span class="d">파일만 만든 상태이며 아직 적용되지 않았다. push_registry(:50000) 포함 경로·체크섬을 고정한다.</span></div></div></div>
+<div class="cm"><div class="code"><div class="ch"><span>개선안 CLI 실행 인터페이스 (사전 점검 --dry-run → 본 적용)</span><button type="button" class="cp">복사</button></div><pre tabindex="0"># 1) 사전 검증: sha256 체크섬, 컨텍스트, 매핑 경로 확인 (클러스터 변경 없음)
+./airgap-patch.py --spec /root/patch-work/patch-spec.yaml --dry-run
+
+# 2) 본 적용: 패치 전 digest 스냅샷 저장 → Push → @sha256 고정 → Waiting.Reason 감시
+./airgap-patch.py --spec /root/patch-work/patch-spec.yaml \
+  --audit-log /root/patch-work/audit.jsonl</pre></div><div class="cp-map s"><svg viewBox="0 0 320 176" role="img" aria-label="전체 그림에서 만드는 부분: 6. Deployment. 확인하는 부분: 1. tar 파일, 3. 백업·스냅샷, 4. Push :50000, 5. Pull :55000, 7. 새 Pod"><g class="see"><rect x="20" y="2" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="134" height="28" rx="6"/></g><g class="see"><rect x="166" y="38" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class="see"><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class="do"><rect x="20" y="110" width="280" height="28" rx="6"/></g><g class="see"><rect x="20" y="146" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>6. Deployment</i></span><span class="h">확인하는 부분</span><span class="n"><i>1. tar 파일</i>, <i>3. 백업·스냅샷</i>, <i>4. Push :50000</i>, <i>5. Pull :55000</i>, <i>7. 새 Pod</i></span><span class="d">체크섬 검증·스냅샷 저장·digest 고정·조기 롤백·JSON 감사 로그를 일괄 수행한다.</span></div></div></div>
+<p class="note"><b>명시적 롤백 원리.</b> 신규 Pod의 <code>containerStatuses[*].state.waiting.reason</code>에서 <code>ImagePullBackOff</code>·<code>ErrImagePull</code>이 감지되면 타임아웃을 기다리지 않고 3번 스냅샷에 기록해 둔 패치 전 정상 digest로 즉시 복구한다.</p>
+</article>
+<div class="ctrls">
+<label><input type="checkbox" id="dn"> 완료</label>
+<button type="button" id="lp">이전 단계</button>
+<button type="button" id="ln">다음 단계</button>
+</div>
+</div>
+</section>
+
+<section class="pan">
+<div>
+<h2>Before vs After 리스크 분석 및 비교</h2>
+<p>당시 긴급 패치(Before)는 목표를 달성했지만 프로덕션 운영 기준에서는 Drift, 무결성 미검증, 롤백 취약점이 남는다. 개선 설계(After)는 각 리스크를 자동화 CLI와 GitOps 경계로 해소한다.</p>
+<div class="tbl"><table>
+<thead><tr><th>비교 항목</th><th>Before (당시 수동 패치)</th><th>After (개선 설계 · CLI + GitOps 경계)</th></tr></thead>
+<tbody>
+<tr><td>반입 무결성</td><td><code>ls -lh</code> 크기 육안 확인</td><td><code>sha256sum</code> 검증 불일치 시 즉시 중단</td></tr>
+<tr><td>이미지 참조</td><td>가변 태그(<code>:20261006-164837</code>) 수동 입력</td><td>Push 직후 불변 <code>@sha256:...</code> digest 추출·고정</td></tr>
+<tr><td>포트 분리</td><td><code>:50000</code>/<code>:55000</code> 수동 치환</td><td><code>push_registry</code> / <code>pull_registry</code> 설정 자동 매핑</td></tr>
+<tr><td>실패 탐지</td><td><code>rollout status</code> 타임아웃 대기</td><td>Pod <code>Waiting.Reason</code>(<code>ImagePullBackOff</code>) 조기 감지</td></tr>
+<tr><td>롤백 기준</td><td><code>rollout undo</code> 의존 (연속 2회 실패 시 취약)</td><td>패치 전 정상 digest 스냅샷으로 명시적 복구</td></tr>
+<tr><td>GitOps 경계</td><td>직접 <code>kubectl set image</code> (Drift 유발)</td><td><code>--mode direct</code>와 <code>--mode gitops</code>(PR 위임) 분리</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section>
+<div>
+<h2>핵심 이해 확인</h2>
+<p>각 문항에서 가장 정확한 답을 선택하면 해설이 표시됩니다.</p>
+<div id="quiz"></div>
+</div>
+</section>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+function draw(g){
+ let s=g.querySelector('svg');if(!s){s=document.createElementNS(NS,'svg');s.setAttribute('aria-hidden','true');g.append(s)}s.textContent='';
+ const o=g.getBoundingClientRect(),C=[...g.querySelectorAll('.sc')].map(c=>c.getBoundingClientRect()),L=Math.min(...C.map(c=>c.left))-o.left,R=Math.max(...C.map(c=>c.right))-o.left,M=(L+R)/2;
+ const box=r=>{const c=r.closest('.sc'),b=c.getBoundingClientRect(),y=r.getBoundingClientRect();return{l:b.left-o.left,r:b.right-o.left,b:b.bottom-o.top,y:(y.top+y.bottom)/2-o.top,w:c.classList.contains('w')}};
+ const add=(d,k)=>{const p=document.createElementNS(NS,'path');p.setAttribute('d',d);p.setAttribute('class',k);s.append(p)};
+ g.querySelectorAll('[data-to]').forEach(r=>r.dataset.to.split(',').forEach(t=>{
+  const [id,side,n=0]=t.trim().split(' '),q=g.querySelector(`[data-id="${id}"]`);if(!q)throw Error('구조 그림에 없는 줄: '+id);
+  const a=box(r),b=box(q),k=(r.classList.contains('a')?'a':'u')+(g.walk?g.walk(r.dataset.id+'>'+id):r.classList.contains('on')?' on':'');
+  if(side==='m'){const right=a.l>M,x0=right?a.l:a.r,x=M+n*14;
+   if(b.w){add(`M${x0} ${a.y}H${x}V${b.b+3}`,k+' ln');add(`M${x-5} ${b.b+9}L${x} ${b.b+2}L${x+5} ${b.b+9}`,k);return}
+   const x1=right?b.r+2:b.l-2,e=right?7:-7;add(`M${x0} ${a.y}H${x}V${b.y}H${x1}`,k+' ln');add(`M${x1+e} ${b.y-5}L${x1} ${b.y}L${x1+e} ${b.y+5}`,k);return}
+  const f=side==='l',x=f?L-16-n*12:R+16+n*12,x1=f?b.l-2:b.r+2,e=f?-7:7;
+  add(`M${f?a.l:a.r} ${a.y}H${x}V${b.y}H${x1}`,k+' ln');add(`M${x1+e} ${b.y-5}L${x1} ${b.y}L${x1+e} ${b.y+5}`,k)}))}
+// 단계 지도: 연결도 src를 복사해 이번 단계의 상자 상태와 줄만 남긴다. p는 {b:{상자:상태}, r:[보일 줄], t:{줄:다른 값}, m:멈춘 이유}
+const ST={now:'이번 단계',ok:'있음',gone:'지금 없음',none:'아직 없음'};
+window.smapStep=(m,src,p)=>{const g=src.querySelector('.sg').cloneNode(true);g.querySelector('svg')?.remove();
+ g.querySelectorAll('.sr').forEach(r=>{const i=r.dataset.id;r.classList.remove('on','dim');if(!p.r.includes(i)){r.remove();return}if(p.t[i])r.textContent=p.t[i];
+  if(r.dataset.to){const to=r.dataset.to.split(',').filter(t=>p.r.includes(t.trim().split(' ')[0]));if(to.length)r.dataset.to=to.join(',');else delete r.dataset.to}});
+ g.querySelectorAll('.sc').forEach(c=>{const k=p.b[c.dataset.b]||'none',e=document.createElement('em');c.classList.remove('cur','dim');c.querySelectorAll('.pt').forEach(x=>x.classList.remove('pt'));c.classList.add(k);e.textContent=k==='x'?p.m:ST[k];c.prepend(e);if(k!=='now')c.querySelector('small').remove()});
+ m.replaceChildren(g);ro.observe(g);draw(g)};
+window.smapWalk=(m,l,i)=>{const g=m.querySelector('.sg'),x=l[i],u=f=>new Set(l.slice(0,i+1).flatMap(w=>w[f])),B=u('b'),R=u('r'),E=u('e');
+ m.classList.toggle('walk',!!x);g.walk=x&&(k=>x.e.includes(k)?' on':E.has(k)?' was':' off');
+ g.querySelectorAll('.sc').forEach(c=>{const b=c.dataset.b;c.classList.toggle('cur',!!x&&x.b.includes(b));c.classList.toggle('dim',!!x&&!B.has(b))});
+ g.querySelectorAll('.sr').forEach(r=>{const d=r.dataset.id;r.classList.toggle('on',!!x&&x.r.includes(d));r.classList.toggle('dim',!!x&&B.has(r.closest('.sc').dataset.b)&&!R.has(d))});
+ g.querySelectorAll('[data-n]').forEach(s=>s.classList.toggle('pt',!!x&&x.p===s.dataset.n));draw(g)};
+window.smapPick=(m,k)=>{m.classList.toggle('pick',k>0);m.querySelectorAll('.sr').forEach(r=>r.classList.toggle('on',k>0&&(r.dataset.k||'').split(' ').includes(String(k))));draw(m.querySelector('.sg'))};
+var ro;const all=()=>document.querySelectorAll('.sg').forEach(draw);ro=new ResizeObserver(e=>e.forEach(x=>draw(x.target)));
+document.querySelectorAll('.sg').forEach(g=>ro.observe(g));all();document.fonts.ready.then(all);
+}
+</script>
+<script>
+function walkInit(root,list,intro){
+ const m=root.querySelector('.smap'),w=root.querySelector('.wk'),es=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;'),wide=()=>getComputedStyle(root).display==='grid';
+ const B=new Set([...m.querySelectorAll('[data-b]')].map(c=>c.dataset.b)),R=new Set([...m.querySelectorAll('[data-id]')].map(r=>r.dataset.id)),
+  E=new Set([...m.querySelectorAll('[data-to]')].flatMap(r=>r.dataset.to.split(',').map(t=>r.dataset.id+'>'+t.trim().split(' ')[0])));
+ list.forEach(x=>[[x.b,B,'상자'],[x.r,R,'줄'],[x.e,E,'선']].forEach(([a,s,k])=>a.forEach(i=>{if(!s.has(i))throw Error(`따라가기 ${x.n}: 그림에 없는 ${k} ${i}`)})));
+ w.innerHTML='<div class="wkb" role="group" aria-label="설명할 번호"></div><div class="wkd" aria-live="polite"></div><div class="wn"><button type="button">이전</button><button type="button">다음</button></div>';
+ const kb=w.children[0],kd=w.children[1],[prev,next]=w.children[2].children;let cur=-1,open=wide();
+ kb.innerHTML=['전체',...list.map(x=>x.n)].map((n,j)=>`<button type="button"${j?` aria-label="${es(list[j-1].h)}"`:''}>${es(n)}</button>`).join('');
+ function go(i,jump){cur=i;const x=list[i];
+  [...kb.children].forEach((b,j)=>{b.classList.toggle('v',j===i+1);b.setAttribute('aria-pressed',j===i+1)});
+  kd.innerHTML=x?`<h3>${es(x.h)}</h3>${x.t}`+(x.v?.length?`<details${open?' open':''}><summary>같아야 하는 값</summary><dl>`+x.v.map(k=>`<dt>${es(k.t)}</dt><dd><code>${es(k.a)}</code><br>= <code>${es(k.b)}</code></dd>`+(k.x?`<dd class="b">다르면: ${es(k.x)}</dd>`:k.i?`<dd>참고: ${es(k.i)}</dd>`:'')).join('')+'</dl></details>':'')
+   :`<h3>처음부터 따라가기</h3><p>${intro}</p><p>"다음"을 누를 때마다 그 부분이 그림에 이어집니다. 굵은 테두리는 지금 설명하는 상자, 흐린 상자는 아직 나오지 않은 상자입니다. 그림의 상자를 눌러도 됩니다.</p>`;
+  const d=kd.querySelector('details');if(d)d.ontoggle=()=>open=d.open;
+  prev.disabled=i<0;next.disabled=i===list.length-1;next.textContent=i<0?'1번부터 시작':'다음';
+  smapWalk(m,list,i);if(!x)return;
+  const q=[...m.querySelectorAll('.sc.cur')].map(c=>c.getBoundingClientRect()),o=m.getBoundingClientRect(),l=q[q.length-1];
+  if(m.scrollWidth>m.clientWidth)m.scrollLeft+=l.left+l.width/2-o.left-o.width/2;
+  if(!jump)return;
+  // 지금 상자가 화면 밖이거나 글 칸에 가리면 보이는 곳으로 옮긴다
+  const top=Math.min(...q.map(r=>r.top)),bot=Math.max(...q.map(r=>r.bottom)),k=w.getBoundingClientRect(),t=wide()?20:Math.max(k.height,k.bottom)+12;
+  if(top<t||bot>innerHeight-10)scrollBy({top:top-t-(wide()?Math.max(0,(innerHeight-bot+top)/3):0),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+ kb.onclick=e=>{const j=[...kb.children].indexOf(e.target.closest('button'));if(j>=0)go(j-1,1)};
+ prev.onclick=()=>go(cur-1,1);next.onclick=()=>go(cur+1,1);
+ m.querySelectorAll('.sc').forEach(c=>{if(list.some(x=>x.b.includes(c.dataset.b)))c.dataset.go=''});
+ m.addEventListener('click',e=>{const c=e.target.closest('.sc[data-go]');if(!c)return;const s=e.target.closest('[data-n]')?.dataset.n;go(list.findIndex(x=>s?x.n===s:x.b.includes(c.dataset.b)))});
+ go(-1)}
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),KEY="flow-lab-pm01-airgap-patch";
+const F=[{"n": "이미지 tar 반입", "g": "빌드 산출물 tar 2종", "s": "SFTP · /root/patch-work", "o": "로컬 pipeline-api.tar, react-app.tar", "w": "외부 레지스트리에 접근할 수 없어 작업 노드(k8s-deploy)로 tar 파일을 먼저 반입하고, 변경 전 Deployment YAML을 백업한다.", "b": "tar 파일 누락 또는 전송 중 손상 발생. sha256 검증 없이 진행하면 nerdctl load 단계에서 실패하거나 잘못된 빌드가 반입된다.", "mk": 0}, {"n": "로컬 적재·태그 확인", "g": "로컬 tar 파일 2종", "s": "nerdctl 로컬 저장소", "o": "harbor.example.com/app/*:20261006-*", "w": "nerdctl load로 이미지를 작업 노드에 적재하고 nerdctl images로 tar 내부에 기록된 실제 원본 이미지 이름과 태그를 확인한다.", "b": "tar 파일명과 내부 원본 태그가 다르면 nerdctl tag에서 image not found 오류가 발생해 재태깅이 중단된다.", "mk": 1}, {"n": "Nexus Push 등록", "g": "원본 이미지 태그", "s": "Nexus Push (:50000)", "o": "nexus.example.com:50000/svc-app/*:tag", "w": "작업 노드에서 쓰기 전용 포트(:50000)로 재태깅하고 로그인 후 업로드한다. 개선안에서는 이때 반환된 불변 @sha256 digest를 확보한다.", "b": "로그인 미수행(401 Unauthorized) 또는 포트 오기재(:55000으로 Push 시도) 시 업로드가 거부되어 클러스터에서 새 이미지를 찾을 수 없다.", "mk": 1}, {"n": "Deployment 이미지 지정", "g": "Nexus Pull 주소(:55000)", "s": "Deployment(svc-app)", "o": "갱신된 containers[*].image", "w": "kubectl set image로 두 Deployment의 컨테이너 이미지를 Pull 전용 포트(:55000) 주소로 갱신해 롤링 업데이트를 시작한다.", "b": "컨테이너 이름 불일치 시 반영이 거부된다. 또한 Argo CD selfHeal: true 환경에서는 명령형 변경이 Drift로 간주되어 구버전으로 자동 원복된다.", "mk": 2}, {"n": "롤링 업데이트·Pull", "g": "새 Pod 스펙(:55000)", "s": "kubelet · containerd · Nexus(:55000)", "o": "새 이미지 적재 및 신규 Pod 기동", "w": "Deployment 컨트롤러가 새 ReplicaSet을 생성하면 워커 노드의 kubelet과 containerd가 :55000 경로에서 이미지를 Pull하여 컨테이너를 기동한다.", "b": "Push 포트(:50000)를 잘못 넣었거나 태그가 일치하지 않으면 신규 Pod가 ImagePullBackOff 상태에 멈춘다.", "mk": 3}, {"n": "롤아웃·로그 검증", "g": "신규 Pod 상태·로그", "s": "rollout status · logs", "o": "Ready · IMAGE 대조 · 로그 정상", "w": "rollout status, 실제 Deployment IMAGE 필드, Pod 배치와 애플리케이션 로그를 대조해 교체 완료를 확정한다.", "b": "검증을 생략해도 배포 자체는 중단되지 않지만, 기동 오류나 구버전 이미지 잔존을 놓친 채 작업을 종료하게 된다.", "soft": true, "mk": 3}];
+const L=[{"t": "1-1 반입·백업", "now": [0], "say": "① 작업 노드에 tar 파일을 반입하고 변경 전 Deployment YAML을 백업한다."}, {"t": "1-2 적재·Push", "now": [1, 2], "say": "②③ tar 내부 원본 태그를 확인해 Nexus Push(:50000)에 등록한다."}, {"t": "1-3 이미지 교체", "now": [3], "say": "④ Deployment에 Pull 포트(:55000) 주소를 지정한다(Before 명령형 방식과 Drift 리스크)."}, {"t": "1-4 롤아웃 검증", "now": [4, 5], "say": "⑤⑥ 롤아웃 상태, IMAGE 필드, Pod 및 애플리케이션 로그를 검증한다."}, {"t": "1-5 CLI 개선 설계", "now": [0, 2, 3, 5], "say": "After: sha256 검증·digest 스냅샷 롤백·Waiting.Reason 조기 감지·GitOps 모드 분리 스펙."}];
+const P=[{"b": {"tar": "now", "bak": "now", "dep": "ok"}, "r": ["tar.f", "tar.sha", "bak.img", "dep.img"], "t": {"dep.img": "image: (변경 전 기존 이미지)"}, "m": ""}, {"b": {"tar": "ok", "loc": "now", "bak": "ok", "push": "now", "pull": "ok"}, "r": ["tar.f", "loc.src", "push.ref", "pull.ref"], "t": {}, "m": ""}, {"b": {"tar": "ok", "loc": "ok", "bak": "ok", "push": "ok", "pull": "ok", "dep": "now"}, "r": ["pull.ref", "bak.img", "dep.con", "dep.img"], "t": {}, "m": ""}, {"b": {"tar": "ok", "loc": "ok", "bak": "ok", "push": "ok", "pull": "ok", "dep": "ok", "pod": "now"}, "r": ["dep.img", "pod.img"], "t": {}, "m": ""}, {"b": {"tar": "now", "loc": "ok", "bak": "now", "push": "now", "pull": "ok", "dep": "now", "pod": "now"}, "r": ["tar.f", "tar.sha", "bak.img", "push.ref", "pull.ref", "dep.img", "pod.img"], "t": {"dep.img": "image: nexus.example.com:55000/svc-app/pipeline-api@sha256:..."}, "m": ""}];
+const W=[{"n": "1", "h": "1. 이미지 tar 파일", "t": "<p>외부망이 차단된 작업 노드(<code>k8s-deploy</code>)의 <code>/root/patch-work</code>에 <code>pipeline-api.tar</code>와 <code>react-app.tar</code>를 SFTP로 반입합니다. 개선안에서는 이때 <code>sha256sum</code>으로 전송 무결성을 먼저 검증합니다.</p><p>아직 파일은 디스크에만 있으며, 파일명만으로는 tar 내부에 저장된 실제 원본 이미지 이름과 태그를 알 수 없습니다.</p>", "b": ["tar"], "r": ["tar.f", "tar.sha"], "e": []}, {"n": "2", "h": "2. nerdctl 로컬 저장소", "t": "<p>그래서 <code>nerdctl load</code>로 tar를 적재하고 <code>nerdctl images</code>로 내부 원본 이름(<code>harbor.example.com/app/pipeline-api:20261006-164837</code>)을 확인합니다.</p><p>이 이미지는 아직 작업 노드 로컬 캐시에만 있어 워커 노드가 끌어올 수 없고, 변경 전 상태 백업도 먼저 남겨 두어야 합니다.</p>", "b": ["loc"], "r": ["tar.f", "loc.src"], "e": ["tar.f>loc.src"]}, {"n": "3", "h": "3. 백업 YAML · 스냅샷", "t": "<p>패치 전에 현재 컨텍스트를 확인하고 <code>deployment-before-patch.yaml</code>로 기존 Deployment 스펙을 저장합니다. 개선안에서는 Running Pod의 기존 <code>@sha256:...</code> digest 스냅샷까지 JSON으로 고정합니다.</p><p>이제 롤백 기준은 확보되었으므로, 로컬에 적재한 이미지를 사설 Nexus에 업로드해야 합니다.</p>", "b": ["bak"], "r": ["bak.img"], "e": []}, {"n": "4", "h": "4. Nexus Push (:50000)", "t": "<p><code>nerdctl tag</code>로 원본 태그를 <code>nexus.example.com:50000/svc-app/pipeline-api:20261006-164837</code>로 바꾼 뒤 <code>nerdctl login</code>과 <code>nerdctl push</code>로 업로드합니다.</p><p>업로드가 끝났지만 <code>:50000</code>은 쓰기 전용 경로입니다. 클러스터 워커 노드가 이미지를 가져올 읽기 전용 경로를 따로 맞춰야 합니다.</p>", "b": ["push"], "r": ["loc.src", "push.ref"], "e": ["loc.src>push.ref"], "v": [{"t": "원본 태그 일치", "a": "nerdctl images 원본 태그", "b": "nerdctl tag 첫 번째 인자", "x": "image not found 오류로 재태깅에 실패합니다."}]}, {"n": "5", "h": "5. Nexus Pull (:55000)", "t": "<p>Nexus 내부 저장소에 올라간 동일한 이미지는 워커 노드용 Pull 주소인 <code>nexus.example.com:55000/svc-app/pipeline-api:20261006-164837</code>으로 노출됩니다. 포트만 다르고 저장소 경로와 태그(또는 불변 digest)는 정확히 같아야 합니다.</p><p>레지스트리 준비는 끝났지만 아직 클러스터의 Deployment는 이전 이미지를 가리키고 있습니다.</p>", "b": ["pull"], "r": ["push.ref", "pull.ref"], "e": ["push.ref>pull.ref"], "v": [{"t": "경로·태그 일치", "a": "Push(:50000)의 /svc-app/pipeline-api:태그", "b": "Pull(:55000)의 /svc-app/pipeline-api:태그", "x": "워커 노드가 manifest unknown 오류로 Pull에 실패합니다."}]}, {"n": "6", "h": "6. Deployment(svc-app-pipeline-api)", "t": "<p><code>kubectl set image</code>(개선안에서는 GitOps <code>values.yaml</code> PR 또는 <code>--mode direct</code> digest 반영)로 <code>pipeline-api</code> 컨테이너의 <code>image</code>를 <code>:55000</code> 주소로 갱신합니다. 실패 시에는 3번 백업 스냅샷으로 되돌립니다.</p><p>Deployment 선언이 바뀌면 컨트롤러가 새 ReplicaSet을 만들지만, 실제 워커 노드에서 이미지를 내려받아 기동되었는지 확인해야 합니다.</p>", "b": ["dep"], "r": ["pull.ref", "bak.img", "dep.con", "dep.img"], "e": ["pull.ref>dep.img", "bak.img>dep.img"], "v": [{"t": "컨테이너 이름 일치", "a": "Deployment containers[*].name", "b": "kubectl set image의 컨테이너명", "x": "unable to find container 오류로 명령이 거부됩니다."}]}, {"n": "7", "h": "7. 새 Pod (containerd Pull)", "t": "<p>워커 노드의 <code>kubelet</code>과 <code>containerd</code>가 <code>:55000</code>에서 이미지를 Pull해 새 Pod를 기동합니다. <code>rollout status</code>, <code>imageID</code>의 digest, Pod 로그까지 확인하면 패치가 완료됩니다.</p><p>개선안 CLI는 신규 Pod의 <code>Waiting.Reason</code>이 <code>ImagePullBackOff</code>로 빠지면 타임아웃 전에 즉시 3번 스냅샷 digest로 롤백합니다.</p>", "b": ["pod"], "r": ["dep.img", "pod.img"], "e": ["dep.img>pod.img"]}];
+const Q=[{"q": "Argo CD에서 selfHeal: true가 켜진 워크로드에 kubectl set image를 실행하면 어떤 현상이 발생하는가?", "o": ["Argo CD가 클러스터 변경을 Git 저장소에 자동 커밋한다.", "Git 상태와 클러스터 상태가 어긋나는 Drift가 발생하고, Argo CD가 Git의 이전 이미지로 자동 원복한다.", "Deployment 컨트롤러가 Push 포트(:50000)로 자동 전환한다."], "a": 1, "e": "Argo CD는 Git을 단일 진실 공급원으로 보므로 selfHeal: true 상태에서는 클러스터의 명령형 변경을 Drift로 판단해 되돌린다."}, {"q": "연속 2회 잘못된 이미지로 패치했을 때 kubectl rollout undo 대신 패치 전 digest 스냅샷 롤백이 안전한 이유는?", "o": ["rollout undo는 직전 리비전(1차 실패 버전)으로 되돌아가 정상 버전을 복구하지 못하기 때문이다.", "rollout undo는 Deployment의 네임스페이스를 삭제하기 때문이다.", "digest 스냅샷은 Nexus Push 포트(:50000)를 자동으로 열어 주기 때문이다."], "a": 0, "e": "직전 리비전이 이미 실패한 버전이라면 rollout undo는 실패 상태로 회귀한다. 패치 전 실행 중이던 정상 digest를 명시적으로 지정해야 안전하다."}, {"q": "작업 노드에서 nerdctl load만 실행하고 Nexus Push를 생략하면 클러스터에서 어떤 오류가 발생하는가?", "o": ["kube-apiserver가 작업 노드 로컬 캐시를 자동으로 워커 노드에 복제한다.", "워커 노드의 containerd가 이미지를 찾지 못해 ImagePullBackOff가 발생한다.", "SFTP 세션이 자동으로 재연결된다."], "a": 1, "e": "nerdctl load는 작업 노드 로컬 저장소에만 적재되므로, 사설 레지스트리(Nexus)에 Push하지 않으면 워커 노드가 이미지를 Pull할 수 없다."}];
+let S={i:0,m:-1,n:0,d:{}};
+document.documentElement.style.setProperty('--n',F.length);
+const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+$('miss').innerHTML='<option value="-1">정상</option>'+F.map((x,i)=>`<option value="${i}">${esc(x.s)} 이상</option>`).join('');
+$('tabs').innerHTML=L.map((x,i)=>`<button type="button" data-step="${i}">${esc(x.t)}</button>`).join('');
+
+function draw(){
+ const stop=S.m>=0&&!F[S.m].soft?S.m:99;
+ S.i=Math.min(S.i,stop);
+ const t=F[S.i];
+ $('line').innerHTML=F.map((x,i)=>`<li data-i="${i}" class="${i===S.i?'cur ':''}${i===stop?'stop':i>stop?'off':''}"><button type="button" aria-label="${i+1}번 구간">${i===stop?'×':i+1}</button><b>${esc(x.n)}</b><small>참조</small><code>${i===S.m?'없음':esc(x.s)}</code><small>출력</small><code>${i===stop?'전달 중단':esc(x.o)}</code></li>`).join('');
+ $('dt').textContent=(S.i+1)+'. '+t.n;
+ $('d1').textContent=t.g;
+ $('d2').textContent=t.s;
+ $('d3').textContent=S.i===stop?'전달 중단':t.o;
+ $('why').textContent=t.w;
+ $('res').textContent=S.m<0?'':F[S.m].b;
+ $('mk').dataset.step=t.mk;
+ $('mk').textContent='관련 단계 '+L[t.mk].t+' 보기';
+ $('pv').disabled=!S.i;
+ $('nx').disabled=S.i>=Math.min(F.length-1,stop);
+ $('miss').value=S.m;
+}
+
+function step(n,jump){
+ S.n=Math.max(0,Math.min(L.length-1,n));
+ const arts=document.querySelectorAll('#lab article');
+ arts.forEach((a,i)=>a.hidden=i!==S.n);
+ [...$('tabs').children].forEach((b,i)=>b.className=(i===S.n?'v ':'')+(S.d[i]?'d':''));
+ document.querySelector('#mini ol').innerHTML=F.map((x,i)=>`<li class="${L[S.n].now.includes(i)?'now':L.slice(0,S.n).some(l=>l.now.includes(i))?'f':''}"><i></i>${esc(x.n)}</li>`).join('');
+ $('say').textContent=L[S.n].say;
+ $('dn').checked=!!S.d[S.n];
+ $('lp').disabled=!S.n;
+ $('ln').disabled=S.n===L.length-1;
+ const curArt=arts[S.n];
+ const stEl=curArt&&curArt.querySelector('.st');
+ if(stEl&&P[S.n])smapStep(stEl,$('ky'),P[S.n]);
+ try{localStorage.setItem(KEY,JSON.stringify({n:S.n,d:S.d}))}catch(e){}
+ if(jump)$('tabs').scrollIntoView();
+}
+
+$('miss').onchange=e=>{S.m=+e.target.value;S.i=Math.max(0,S.m);draw()};
+$('pv').onclick=()=>{S.i--;draw()};
+$('nx').onclick=()=>{S.i++;draw()};
+$('line').onclick=e=>{const l=e.target.closest('li');if(l){S.i=+l.dataset.i;draw()}};
+$('lp').onclick=()=>step(S.n-1,1);
+$('ln').onclick=()=>step(S.n+1,1);
+$('dn').onchange=e=>{S.d[S.n]=e.target.checked;step(S.n)};
+$('themeBtn').onclick=()=>{
+ const r=document.documentElement;
+ const cur=r.dataset.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+ r.dataset.theme=cur==='dark'?'light':'dark';
+};
+
+document.onclick=e=>{
+ const s=e.target.closest('[data-step]');if(s)return step(+s.dataset.step,1);
+ const c=e.target.closest('.cp');if(!c)return;
+ const p=c.closest('.code').querySelector('pre'),say=t=>{c.textContent=t;setTimeout(()=>c.textContent='복사',1500)},sel=()=>{getSelection().selectAllChildren(p);say('선택됨')};
+ try{navigator.clipboard.writeText(p.textContent).then(()=>say('복사됨'),sel)}catch(x){sel()}
+};
+
+$('quiz').innerHTML=Q.map((q,qi)=>`<div class="qcard" data-q="${qi}"><p>Q${qi+1}. ${esc(q.q)}</p><div class="qopts">${q.o.map((o,oi)=>`<button type="button" data-o="${oi}">${esc(o)}</button>`).join('')}</div><div class="qmsg" aria-live="polite"></div></div>`).join('');
+$('quiz').onclick=e=>{
+ const btn=e.target.closest('button[data-o]');if(!btn)return;
+ const card=btn.closest('.qcard'),q=Q[+card.dataset.q],oi=+btn.dataset.o;
+ card.querySelectorAll('button').forEach((b,j)=>{b.classList.remove('ok','no');if(j===q.a)b.classList.add('ok');else if(j===oi)b.classList.add('no')});
+ const msg=card.querySelector('.qmsg');
+ msg.className='qmsg '+(oi===q.a?'ok':'no');
+ msg.textContent=(oi===q.a?'정답입니다. ':'오답입니다. ')+q.e;
+};
+
+walkInit($('wkw'),W,"폐쇄망 이미지 tar가 반입되어 Nexus(:50000/:55000)를 거쳐 새 Pod로 기동되기까지의 값 연결을 1번부터 7번까지 순서대로 따라갑니다.");
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+draw();
+step(S.n);
+}
+</script>
+</body>
+</html>

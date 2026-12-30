@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>포스트모템 02: GitOps 배포 중단 및 워커 노드 Harbor Pull 401 장애 분석</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1420);--ink:light-dark(#0c2140,#eaf2fc);--mut:light-dark(#4a5f7d,#a3b6cf);--rule:light-dark(#cddbee,#2a3d57);--pan:light-dark(#eaf2fd,#132033);--red:light-dark(#c8201a,#ff7b74);--l:#1f6feb;--mono:"JetBrains Mono",Consolas,"Noto Sans KR",monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Figtree,"Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:break-word;overflow-x:clip}
+section{padding:clamp(28px,4vw,56px) max(5vw,16px)}section>div{max-width:1240px;margin:auto}.pan{background:var(--pan)}
+h1{font-size:clamp(32px,4.4vw,48px)}h1,h2,h3{line-height:1.15;margin:0 0 .5em}p{max-width:72ch;margin:0 0 1em}code{font:500 .9em var(--mono);overflow-wrap:anywhere}
+button,select{font:inherit;color:inherit;background:var(--bg);border:2px solid var(--ink);border-radius:8px;min-height:44px;padding:6px 14px;cursor:pointer;max-width:100%}button:disabled{opacity:.35}
+:focus-visible{outline:3px solid #4d94ff;outline-offset:2px}[hidden]{display:none!important}
+#line,#mini ol{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+#line li{position:relative;padding:44px 12px 0 0;cursor:pointer}#line li::before{content:"";position:absolute;top:12px;left:0;right:0;height:10px;background:var(--l)}#line li:last-child::before{display:none}
+#line button{position:absolute;top:0;left:0;width:34px;height:34px;min-height:0;padding:0;border-radius:50%;border:5px solid var(--l);font-weight:800;font-size:14px}
+#line .cur button{background:var(--ink);color:var(--bg);border-color:var(--ink)}#line .stop::before,#line .off::before{background:var(--rule)}#line .stop button{background:var(--red);border-color:var(--red);color:var(--bg)}#line .off{opacity:.5}
+#line b,#line small,#line code{display:block}#line small{font-size:13px;color:var(--mut)}#line code{font-size:13px;margin-bottom:8px}
+#det{background:var(--pan);border-top:6px solid var(--l);padding:20px;margin:24px 0 0}.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:12px 0}.trio small{display:block;color:var(--mut)}#res{color:var(--red);font-weight:600}
+#tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 4px 10px}#tabs button{flex:none;border-width:1px}#tabs .v{background:var(--ink);color:var(--bg)}#tabs .d::after{content:" ✓"}
+#mini{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0 10px;border-bottom:1px solid var(--rule);margin-bottom:22px}#mini ol{margin:0}
+#mini li{position:relative;padding:28px 4px 0 0;font-size:13px;line-height:1.3;color:var(--mut)}#mini li::before{content:"";position:absolute;top:8px;left:0;right:0;height:6px;background:var(--rule)}#mini li:last-child::before{display:none}
+#mini i{position:absolute;top:0;left:0;width:22px;height:22px;border-radius:50%;border:4px solid var(--rule);background:var(--bg)}#mini .f::before{background:var(--l)}#mini .f i,#mini .now i{background:var(--l);border-color:var(--l)}#mini .now i{border-color:var(--ink)}#mini .now{color:var(--ink);font-weight:800}
+.code{border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:#0d1f38;color:#eaf2fc;margin:0 0 18px;max-width:900px}.code div{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 6px 0 14px;font-size:14px}.code pre{margin:0;padding:4px 14px 14px;overflow:auto;max-height:440px;font:500 14px/1.6 var(--mono)}.code .cp{background:#d6e6fd;color:#0c2140;border:0;min-height:34px}.out{background:var(--pan);color:var(--ink)}
+.see{font-weight:600;margin-bottom:.4em}.note{background:var(--pan);border-radius:8px;padding:14px 16px;margin:0 0 18px;max-width:900px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:0 0 20px}th,td{text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--rule)}
+@media(max-width:900px){.trio{grid-template-columns:1fr;gap:10px}}
+.smap{overflow-x:auto;margin:18px 0}.sg{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px 92px;min-width:660px;max-width:1040px;padding:4px 44px}
+.sg svg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}.sg path{fill:none;stroke-width:2;stroke:light-dark(#7a8698,#93a1b5)}.sg path.u{stroke:var(--l)}.sg path.a.ln{stroke-dasharray:5 4}
+.sc{border:1px solid var(--rule);border-radius:10px;padding:12px 14px;background:var(--bg)}.sc.w{grid-column:1/-1}.sc b{font-size:16px;line-height:1.5;margin-right:8px;white-space:nowrap}.sc small{display:inline-block;color:var(--mut);font-size:14px;line-height:1.5}
+.sr{display:block;margin-top:7px;padding:4px 9px;border-radius:6px;font:500 14px/1.55 var(--mono);overflow-wrap:anywhere;color:var(--ink);background:color-mix(in srgb,var(--l) 15%,var(--bg))}.sr.a{background:light-dark(#eef1f6,#263143)}
+.tx .sr{font:500 15px/1.55 Figtree,"Noto Sans KR",sans-serif}.smap.pick path:not(.on){opacity:.13}.smap.pick path.on{stroke-width:3}.smap.pick .sr.on{box-shadow:0 0 0 2px var(--l);font-weight:700}
+.walk .sc.dim{opacity:.4}.walk .sc.cur{box-shadow:0 0 0 3px var(--l)}.walk .sr.on{box-shadow:0 0 0 2px var(--l);font-weight:700}.walk .sr.dim{opacity:.4}.walk path.off{display:none}.walk path.was{opacity:.4}.walk path.on{stroke-width:3}.walk [data-n].pt{background:color-mix(in srgb,var(--l) 28%,var(--bg));border-radius:4px;padding:0 4px}
+.st .sg{gap:12px 92px}.st .sc{padding:7px 12px;border-style:dashed}.st .sc b,.st small{color:var(--mut);font-weight:500}.st .sc em{font-style:normal;font-size:13px;float:right;line-height:1.9;color:var(--mut)}.st .sr{margin-top:5px}
+.st .ok,.st .now{border-style:solid}.st .sc.ok b,.st .sc.now b{color:var(--ink);font-weight:700}.st .now{border:2px solid var(--l);background:color-mix(in srgb,var(--l) 7%,var(--bg))}.st .sc.now em{color:var(--ink);font-weight:700}.st .x{border:2px solid var(--red)}.st .sc.x b,.st .sc.x em{color:var(--red);font-weight:700}
+.ty{display:table;margin:0 0 6px;padding:1px 9px;border:1.5px solid #4a7de0;border-radius:99px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);background:var(--bg)}.ty.c{background:#2f5cb3;border-color:#2f5cb3;color:#fff}.ty.p{border-color:transparent;background:light-dark(#dde3ee,#33415a)}.ty.f{border-style:dashed;border-color:light-dark(#7a8698,#93a1b5)}
+.wy{display:block;margin-top:10px;padding-top:8px;border-top:1px solid var(--rule);font-size:15px;line-height:1.6;color:var(--ink)}.wy i{display:block;font-style:normal;font-size:13px;color:var(--mut)}.st .ty,.st .wy{display:none}
+.tyl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;align-items:baseline;margin:0 0 18px;font-size:15px;line-height:1.6}.tyl .ty{margin:0}.tyl dd{margin:0}
+.lg{display:flex;flex-wrap:wrap;gap:6px 24px;font-size:15px;color:var(--mut)}.lg span::before{content:"";display:inline-block;width:30px;vertical-align:middle;margin-right:8px;border-top:2px solid var(--l)}.lg .a::before{border-top:2px dashed light-dark(#7a8698,#93a1b5)}
+.wkw{display:grid;grid-template-columns:380px minmax(0,1fr);gap:28px;align-items:start}.wk{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0;max-height:100vh;overflow:auto}
+.wkb{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 10px}.wkb button{min-width:33px;min-height:40px;padding:4px 7px;border-width:1px;text-align:center;font-weight:600}.wkb .v{background:#2f5cb3;border-color:#2f5cb3;color:#fff}
+.wkd{border-top:4px solid var(--l);background:var(--pan);padding:14px 18px;margin:0 0 10px}.wkd h3{font-size:19px;margin:0 0 .5em}.wkd p{margin:0 0 .7em}.wkd details{margin:0;font-size:15px}.wkd dl{margin:6px 0 0}.wkd dt{margin-top:8px;font-size:14px;color:var(--mut)}.wkd dd{margin:0;line-height:1.6}.wkd .b{color:var(--red)}
+.wn{display:flex;gap:8px}.wn button{flex:1;border-width:1px;min-height:42px}.wkw .sc[data-go]{cursor:pointer}
+@media(max-width:1000px){.wkw{display:block}.wk{border-bottom:1px solid var(--rule);margin-bottom:16px}}
+@media(max-width:600px){.wkb button{min-width:29px;padding:4px 5px}.wkd{padding:10px 14px;font-size:15px}.wkd h3{font-size:17px}}
+section#lab article{max-width:1240px}#lab article>*{max-width:900px}#lab article>.cm{max-width:none}
+.cm{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start;margin:0 0 18px}.cm>.code{margin:0;min-width:0}
+.cp-map{font-size:15px;line-height:1.55}.cp-map span{display:block}.cp-map .h{color:var(--mut);font-size:14px}.cp-map .n{font-weight:700}.cp-map .n i{font-style:normal;white-space:nowrap}.cp-map .d{margin-top:4px}
+.cp-map svg{display:block;width:100%;max-width:320px;height:auto;overflow:visible}.cp-map.s{display:grid;grid-template-columns:92px minmax(0,1fr);gap:14px;align-items:start}.cp-map:not(.s) .t{margin-top:8px}
+.cp-map rect{fill:var(--bg);stroke:var(--rule);stroke-width:1}.cp-map text{fill:var(--mut);font-size:13px;font-weight:500}.cp-map.s rect{stroke-width:2.5}
+.cp-map .do rect{fill:#2f5cb3;stroke:#2f5cb3}.cp-map .do text{fill:#fff;font-weight:700}
+.cp-map .see rect,.cp-map .ref rect{stroke:#4a7de0;stroke-width:2;fill:light-dark(#dfe9ff,#2b3d60)}.cp-map .see text,.cp-map .ref text{fill:var(--ink);font-weight:700}
+.cp-map.s .see rect{stroke-width:4}.cp-map .gone rect{stroke:#4a7de0;stroke-width:2;stroke-dasharray:5 4}.cp-map.s .gone rect{stroke-width:4;stroke-dasharray:9 7}.cp-map .gone text{fill:var(--ink);text-decoration:line-through}
+.cp-map path{fill:none;stroke:#4a7de0;stroke-width:2}.cp-map path.no{stroke:var(--red);stroke-dasharray:5 4}
+@media(max-width:1000px){.cm{grid-template-columns:1fr;gap:10px}.cp-map{order:-1}.cp-map:not(.s){display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:center}}
+@media(max-width:600px){.cp-map:not(.s){grid-template-columns:1fr;gap:4px}}
+
+.meta-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px}
+.tag{display:inline-block;padding:4px 12px;border-radius:99px;border:1px solid var(--rule);background:var(--pan);font-size:13px;font-weight:600;line-height:1.4;color:var(--ink)}
+.sub-nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 22px;font-size:14px}
+.sub-nav a{color:var(--l);font-weight:600;text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--l) 40%,transparent);padding-bottom:1px}
+.sub-nav a:hover{border-bottom-color:var(--l)}
+#line li{padding:44px 16px 0 0}#line small{margin-top:6px}#line code{margin-bottom:4px}
+#det{border-radius:0 0 10px 10px;padding:22px 24px}#res:empty{display:none}
+.btn-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.wkd{border-radius:0 0 10px 10px}
+section h2{margin:0 0 14px}
+section h3{margin:28px 0 12px}
+#lab{border-top:1px solid var(--rule)}
+#lab article h3{margin:0 0 14px}
+.wkd h3{margin:0 0 .5em}
+.smap-sec .smap{margin:20px 0 10px}
+.smap-sec .lg{margin:8px 0 26px 44px}
+.wkw .wk{padding:36px 0 12px}
+.wkw .lg{margin:0 0 10px 44px}
+.wkw .smap{margin:0 0 16px}
+#tabs{padding:4px 0 12px;margin-bottom:4px}
+#mini{padding:14px 0 14px;margin-bottom:26px}
+#mini #say{margin:12px 0 0;font-size:15px;color:var(--ink)}
+.step-box{background:var(--pan);border-left:4px solid var(--l);border-radius:0 8px 8px 0;padding:13px 18px;margin:0 0 18px;max-width:900px}
+.step-box p{margin:0 0 6px;font-size:15px}
+.step-box p:last-child{margin:0}
+.step-box .cd{font-size:13px;color:var(--mut);font-family:var(--mono)}
+#lab article>.smap.st{max-width:900px;background:var(--pan);border:1px solid var(--rule);border-radius:10px;padding:14px 4px;margin:16px 0 24px}
+.st .sg{min-width:600px;padding:4px 36px}
+.st .sc{background:var(--bg)}
+.st .sc.now{background:color-mix(in srgb,var(--l) 7%,var(--bg))}
+.cm-legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mut);margin:0 0 16px}
+.cm-legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.cm-legend .ldo::before{background:#2f5cb3;border:1.5px solid #2f5cb3}
+.cm-legend .lsee::before{background:light-dark(#dfe9ff,#2b3d60);border:1.5px solid #4a7de0}
+.cm-legend .lgone::before{background:var(--bg);border:1.5px dashed #4a7de0}
+.warn{border-left:4px solid var(--red);background:color-mix(in srgb,var(--red) 7%,var(--bg));border-radius:0 8px 8px 0;padding:13px 18px;margin:0 0 18px;max-width:900px}
+.callout{border-left:4px solid var(--l);background:var(--pan);border-radius:0 8px 8px 0;padding:13px 18px;margin:0 0 18px;max-width:900px}
+.note{padding:14px 18px}
+.qcard{border:1px solid var(--rule);border-radius:10px;padding:18px 20px;margin:0 0 14px;background:var(--bg);max-width:900px}
+.qcard p{font-weight:600;margin:0 0 12px}
+.qopts{display:flex;flex-direction:column;gap:8px}
+.qopts button{text-align:left;border-width:1px;min-height:42px;padding:9px 14px;font-size:15px;transition:background .15s,border-color .15s}
+.qopts button:hover{background:var(--pan);border-color:var(--l)}
+.qopts button.ok{border-color:var(--l);background:color-mix(in srgb,var(--l) 14%,var(--bg));font-weight:700}
+.qopts button.no{border-color:var(--red);background:color-mix(in srgb,var(--red) 10%,var(--bg))}
+.qmsg{margin:10px 0 0;font-size:14px;color:var(--mut)}
+.qmsg:empty{display:none}
+.qmsg.ok{color:var(--l);font-weight:600}
+.qmsg.no{color:var(--red);font-weight:600}
+.ctrls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 0}
+.ctrls label{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px 10px;font-weight:600;max-width:100%}
+.ctrls select{min-width:0;max-width:100%}
+#lab .ctrls{margin-top:24px;padding-top:18px;border-top:1px solid var(--rule)}
+#lab .ctrls label{padding:6px 14px;border:1px solid var(--rule);border-radius:8px;min-height:44px;cursor:pointer;font-weight:500;gap:8px;background:var(--pan)}
+.theme-btn{margin-left:auto;border-width:1px;font-size:14px;min-height:38px;padding:4px 14px}
+.tbl{overflow-x:auto;margin:0 0 22px}.tbl table{margin:0}
+thead th{border-bottom:2px solid var(--rule);padding:12px 16px 12px 0}
+tbody td{padding:11px 16px 11px 0}
+@media(max-width:1000px){.smap-sec .lg,.wkw .lg{margin-left:0}.wkw .wk{padding:12px 0;position:static;max-height:none}}
+@media(max-width:900px){#line li{padding:42px 8px 0 0}#line small,#line code{display:none}#line b,#mini ol li{font-size:clamp(11px,2.8vw,14px);letter-spacing:-.02em;line-height:1.35}#mini ol li{padding-right:4px}}
+@media(max-width:760px){#mini{position:static}}
+@media(max-width:520px){#line button{width:28px;height:28px;border-width:4px;font-size:12px}#line li::before{top:10px;height:8px}#line li{padding:36px 4px 0 0}#det{padding:16px}}
+
+</style>
+</head>
+<body>
+
+<section>
+<div>
+<div class="meta-bar"><span class="tag">Day 2~3 포스트모템 02</span><span class="tag">Argo CD · GitLab · Harbor</span><span class="tag">containerd 401 RCA</span><span class="tag">Before vs After</span><button type="button" class="theme-btn" id="themeBtn">테마 전환</button></div>
+<h1>GitOps 배포 중단 및 Harbor Pull 401 포스트모템</h1>
+<p>GitLab 비밀번호 변경으로 중단된 Argo CD 저장소 연결을 복구한 뒤, 이어서 발생한 신규 Pod ImagePullBackOff(401)의 원인을 워커 노드 containerd 인증 경로까지 추적해 복구한 경위와 프로덕션 정석 개선안을 정리한다.</p>
+<div class="sub-nav"><a href="./02-gitops-harbor-401-postmortem.md">Markdown 원문 보기</a><a href="./01-airgap-image-patch-postmortem.html">포스트모템 01 (폐쇄망 이미지 패치)</a><a href="../architecture/airgap-deploy-flow.html">전체 아키텍처 다이어그램</a></div>
+
+<div class="ctrls">
+<label for="miss">장애 시뮬레이션 <select id="miss"></select></label>
+</div>
+<ol id="line"></ol>
+<div id="det" aria-live="polite">
+<h2 id="dt"></h2>
+<div class="trio">
+<div><small>입력</small><code id="d1"></code></div>
+<div><small>참조 리소스</small><code id="d2"></code></div>
+<div><small>출력</small><code id="d3"></code></div>
+</div>
+<p id="why"></p>
+<p id="res"></p>
+<div class="btn-row">
+<button type="button" id="pv">이전</button>
+<button type="button" id="nx">다음</button>
+<button type="button" id="mk"></button>
+</div>
+</div>
+</div>
+</section>
+
+<section class="pan smap-sec">
+<div>
+<h2>누가 언제 움직이는가 (역할 분리)</h2>
+<p>Git 동기화와 컨테이너 이미지 Pull은 서로 다른 프로그램이 서로 다른 인증 저장소를 읽는다. 빌드·Push·Sync가 성공했는데도 Pull만 401이 난 이유를 역할 분리 그림으로 확인한다.</p>
+<dl class="tyl">
+<dt><span class="ty b">k8s 기본 리소스</span></dt><dd>쿠버네티스가 기본 API로 제공하는 리소스(Deployment, Pod, Secret 등)</dd>
+<dt><span class="ty c">커스텀 리소스(CRD)</span></dt><dd>별도 컨트롤러가 확장 API로 관리하는 리소스(Application, SealedSecret 등)</dd>
+<dt><span class="ty p">프로그램</span></dt><dd>요청을 처리하거나 상태를 동기화하는 실행 주체(CLI, 컨트롤러, 런타임, 레지스트리)</dd>
+<dt><span class="ty f">파일</span></dt><dd>디스크나 저장소에 정적으로 보관되는 산출물·설정 파일(tar, YAML, config.toml)</dd>
+</dl>
+<div class="smap tx" role="img" aria-label="GitOps 동기화와 워커 노드 이미지 Pull의 인증 주체 분리"><div class="sg">
+<div class="sc"><span class="ty b">k8s 기본 리소스</span><b>① Argo CD Repo Secret</b><small>GitLab 저장소 접속용 인증 보관</small>
+<span class="sr u" data-id="g.sec" data-to="g.argo m">제공: GitLab URL + 저장소 자격 증명</span>
+<span class="wy"><i>왜 따로 있는가</i>매니페스트(Git) 조회 권한과 컨테이너 이미지(Harbor) Pull 권한은 대상 시스템과 회전 주기가 다르다.</span></div>
+
+<div class="sc"><span class="ty p">프로그램</span><b>② Argo CD</b><small>Git 매니페스트를 클러스터에 동기화</small>
+<span class="sr a" data-id="g.argo" data-to="g.kube r">반영: Deployment/Pod 이미지 태그 갱신</span>
+<span class="wy"><i>왜 따로 있는가</i>Argo CD는 Kubernetes API에 YAML만 반영할 뿐, 워커 노드에서 컨테이너 이미지를 직접 Pull하지 않는다.</span></div>
+
+<div class="sc"><span class="ty b">k8s 기본 리소스</span><b>③ Pod Spec (imagePullSecrets)</b><small>워크로드별 레지스트리 Secret 참조</small>
+<span class="sr u" data-id="g.pod" data-to="g.kube m">참조: (당시 미지정 → 노드 설정 폴백)</span>
+<span class="wy"><i>왜 따로 있는가</i>네임스페이스별 최소 권한 Pull 인증을 선언적으로 전달하기 위한 표준 경로다. 비어 있으면 노드 설정으로 넘어간다.</span></div>
+
+<div class="sc"><span class="ty p">프로그램</span><b>④ kubelet (워커 노드)</b><small>Pod 스펙과 Secret을 CRI에 전달</small>
+<span class="sr a" data-id="g.kube" data-to="g.ctd r">요청: CRI PullImage(harbor.example.com/...)</span>
+<span class="wy"><i>왜 따로 있는가</i>Pod 스케줄링 결과를 받아 실제 이미지 적재를 런타임에 위임한다. imagePullSecrets가 없으면 빈 인증으로 호출한다.</span></div>
+
+<div class="sc"><span class="ty f">파일</span><b>⑤ /etc/containerd/config.toml</b><small>노드 전역 런타임·레지스트리 인증 파일</small>
+<span class="sr u" data-id="g.toml" data-to="g.ctd m">보관: registry.configs."harbor.example.com".auth</span>
+<span class="wy"><i>왜 따로 있는가</i>클러스터 리소스가 아니라 워커 노드 로컬 파일이다. 개인 계정 평문을 여기 두면 노드 증설 시 유실되고 재시작 리스크가 생긴다.</span></div>
+
+<div class="sc"><span class="ty p">프로그램</span><b>⑥ containerd (CRI 런타임)</b><small>Harbor에 HEAD/GET 요청해 이미지 Pull</small>
+<span class="sr a" data-id="g.ctd">통신: HEAD /v2/ccms/dev-user/manifests/&lt;tag&gt;</span>
+<span class="wy"><i>왜 따로 있는가</i>실제 레지스트리 HTTPS 인증과 레이어 다운로드를 수행한다. 401 Unauthorized가 여기서 발생해 kubelet에 반환된다.</span></div>
+</div></div>
+<p class="lg"><span>직접 같은 값·경로로 연결</span><span class="a">프로그램이 자동으로 조회·반영</span></p>
+<h3>합치면 생기는 문제</h3>
+<div class="tbl"><table>
+<thead><tr><th>합치거나 생략한 경우</th><th>발생하는 문제</th></tr></thead>
+<tbody>
+<tr><td>GitLab 인증과 Harbor 인증을 개인 계정 하나로 공유</td><td>비밀번호 1회 변경 시 Argo CD Sync 중단과 워커 노드 Pull 401 장애가 연쇄적으로 발생한다.</td></tr>
+<tr><td>네임스페이스 <code>imagePullSecrets</code> 대신 노드 <code>config.toml</code> 단일 사용</td><td>해당 노드의 모든 네임스페이스 Pod가 동일 Harbor 권한을 공유하고, 신규 노드 증설 시 설정 누락으로 401이 재발한다.</td></tr>
+<tr><td>CI Push 계정과 클러스터 Pull 계정 미분리</td><td>클러스터 노드에 쓰기 권한까지 노출되며, 계정 만료·교체 시 영향 범위가 빌드와 운영 양쪽으로 번진다.</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section>
+<div>
+<h2>값의 연결과 번호별 따라가기</h2>
+<p>왼쪽 열은 GitOps 동기화와 클러스터 Secret 영역, 오른쪽 열은 Argo CD와 워커 노드 containerd 영역이다. 위에서 아래로 1번부터 6번까지 장애가 이어진 순서대로 따라간다.</p>
+<div class="wkw" id="wkw">
+<div class="wk"></div>
+<div>
+<p class="lg"><span>직접 같은 값으로 적음</span><span class="a">프로그램이 자동으로 적음</span></p>
+<div class="smap" id="ky" role="group" tabindex="0" aria-label="GitOps 동기화와 Harbor 401 인증 경로 값 연결"><div class="sg">
+<div class="sc" data-b="git"><span class="ty p">프로그램</span><b>1. GitLab 저장소</b><small>배포 매니페스트와 계정 인증 보관</small>
+<span class="sr u" data-id="git.url" data-to="argo.url m">repo: gitlab.example.com/ccms/gitops.git</span>
+<span class="sr u" data-id="git.pw">credential: 변경된 GitLab 비밀번호</span></div>
+
+<div class="sc" data-b="argo"><span class="ty c">커스텀 리소스(CRD)</span><b>2. Argo CD 저장소·App</b><small>Git 매니페스트를 클러스터에 동기화</small>
+<span class="sr u" data-id="argo.url" data-to="pod.img r 0">Settings &gt; Repositories: Connection Successful</span></div>
+
+<div class="sc w" data-b="pod"><span class="ty b">k8s 기본 리소스</span><b>3. 신규 Pod(ccms-dev-user)</b><small>Harbor 이미지 주소와 Secret 참조 보유</small>
+<span class="sr a" data-id="pod.img" data-to="ctd.host r 1">image: harbor.example.com/ccms/dev-user:&lt;tag&gt;</span>
+<span class="sr u" data-id="pod.sec" data-to="sec.flag l 0">spec.imagePullSecrets: (없음 → 노드 설정 폴백)</span></div>
+
+<div class="sc" data-b="sec"><span class="ty b">k8s 기본 리소스</span><b>4. imagePullSecrets (미생성)</b><small>Helm 설정상 클러스터 Secret 미사용</small>
+<span class="sr u" data-id="sec.flag">imagePullSecret.create: false (개선안: Robot Secret)</span></div>
+
+<div class="sc" data-b="ctd"><span class="ty f">파일</span><b>5. /etc/containerd/config.toml</b><small>워커 노드 Harbor 인증 정보 보관</small>
+<span class="sr u" data-id="ctd.host" data-to="har.req r 0">registry.configs."harbor.example.com".auth</span>
+<span class="sr u" data-id="ctd.pw" data-to="har.auth r 1">username / password: &lt;변경된 비밀번호&gt;</span></div>
+
+<div class="sc w" data-b="har"><span class="ty p">프로그램</span><b>6. Harbor 레지스트리</b><small>매니페스트 HEAD 요청 인증 후 이미지 제공</small>
+<span class="sr a" data-id="har.req">HEAD /v2/ccms/dev-user/manifests/&lt;tag&gt;</span>
+<span class="sr a" data-id="har.auth">응답: 401 Unauthorized → 갱신 후 200 OK</span></div>
+</div></div>
+</div>
+</div>
+<h3>서로 같아야 하는 값 전체 표</h3>
+<div class="tbl"><table>
+<thead><tr><th>연결 항목</th><th>한쪽 값</th><th>다른 쪽 값</th><th>다르면 생기는 일</th></tr></thead>
+<tbody>
+<tr><td>GitLab 저장소 인증</td><td>GitLab 현재 비밀번호/Deploy Token</td><td>Argo CD <code>Settings &gt; Repositories</code> 인증</td><td>저장소 연결 <code>Failed</code>, Sync 중단</td></tr>
+<tr><td>Harbor 호스트 키</td><td>Pod <code>image</code> 호스트(<code>harbor.example.com</code>)</td><td><code>config.toml</code>의 <code>registry.configs."harbor.example.com"</code></td><td>호스트 미매칭으로 익명 Pull 시도 → <code>401</code></td></tr>
+<tr><td>Harbor 자격 증명</td><td>Harbor 계정/Robot Account 토큰</td><td><code>config.toml</code> 또는 <code>imagePullSecrets</code> 자격 증명</td><td><code>HEAD /v2/...: 401 Unauthorized</code> → <code>ImagePullBackOff</code></td></tr>
+<tr><td>Secret 이름 (개선안)</td><td>Pod/ServiceAccount <code>imagePullSecrets[*].name</code></td><td>동일 네임스페이스 <code>dockerconfigjson</code> Secret 이름</td><td>Secret 미조회로 Pull 실패</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section id="lab">
+<div>
+<h2>단계별 장애 추적·긴급 복구 (Before) 및 정석 개선안 (After)</h2>
+<p>실제 장애를 좁혀 간 진단 명령어와 복구 절차를 순서대로 정리하고, 마지막 단계에서 Harbor Robot Account + imagePullSecrets + Sealed Secrets 기반 개선안을 제시한다.</p>
+<p class="cm-legend"><span class="ldo">만들거나 바꾸는 부분</span><span class="lsee">확인하거나 가리키는 부분</span><span class="lgone">삭제하거나 없는 부분</span></p>
+<div id="tabs"></div>
+<div id="mini"><ol></ol><p id="say"></p></div>
+<article>
+<h3>2-1 Argo CD–GitLab 저장소 연결 실패 확인 및 인증 갱신</h3>
+<div class="step-box"><p>1번 GitLab 비밀번호 변경으로 끊긴 2번 Argo CD 저장소 연결을 갱신해 동기화를 재개한다.</p><p class="cd">실행 위치: Argo CD UI (Settings &gt; Repositories) 또는 argocd CLI</p></div>
+<div class="smap st" aria-label="2-1 단계 현재 위치 지도"></div>
+<p><b>목적.</b> GitOps 배포가 멈춘 1차 원인이 클러스터가 아니라 Argo CD의 Git 저장소 인증 만료임을 확인하고 연결을 복구한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>운영 터미널 · Argo CD 저장소 연결 상태 조회 및 갱신 확인</span><button type="button" class="cp">복사</button></div><pre tabindex="0"># UI 경로: Settings &gt; Repositories &gt; 대상 GitLab 저장소 선택 &gt; 인증 정보 갱신
+# CLI 동등 점검 예시
+argocd repo list
+argocd app get ccms-dev-user</pre></div><div class="cp-map s"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 만드는 부분: 2. Argo CD. 확인하는 부분: 1. GitLab"><g class="see"><rect x="20" y="2" width="134" height="28" rx="6"/></g><g class="do"><rect x="166" y="2" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="38" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>2. Argo CD</i></span><span class="h">확인하는 부분</span><span class="n"><i>1. GitLab</i></span><span class="d">GitLab 저장소 연결 상태(Failed → Successful)와 Application 동기화를 확인한다.</span></div></div></div>
+<p class="see">기대 결과 (예시 값): GitLab 저장소 연결 상태가 Failed에서 Successful로 전환되고 Sync 재개</p>
+<div class="code out"><div class="ch"><span>예시 값</span></div><pre>TYPE  NAME  REPO                                       STATUS      MESSAGE
+git         https://gitlab.example.com/ccms/gitops.git Successful</pre></div>
+<p class="note"><b>동작 원리.</b> Argo CD Repo Server는 저장소 Secret의 자격 증명으로 Git 매니페스트를 가져온다. 연결이 복구되면 대기 중이던 새 이미지 태그가 클러스터에 반영된다.</p>
+</article>
+<article>
+<h3>2-2 신규 Pod ImagePullBackOff (401) 이벤트 확인 및 구간 특정</h3>
+<div class="step-box"><p>2번 동기화 직후 생성된 3번 신규 Pod가 6번 Harbor에서 401 Unauthorized로 멈춘 이벤트를 확인한다.</p><p class="cd">실행 위치: k8s-deploy · 네임스페이스 <code>dev</code></p></div>
+<div class="smap st" aria-label="2-2 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 빌드·Push·Argo CD Sync는 모두 정상인 상태에서, 실제 실패 지점이 워커 노드의 이미지 Pull 인증임을 Pod 이벤트로 입증한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · 실패 Pod 탐색 및 이벤트 상세 조회</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl get pods -A | grep ccms-dev-user
+kubectl describe pod -n dev &lt;new-pod&gt;</pre></div><div class="cp-map s"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 확인하는 부분: 3. 신규 Pod, 6. Harbor"><g class=""><rect x="20" y="2" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="2" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="38" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="110" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">확인하는 부분</span><span class="n"><i>3. 신규 Pod</i>, <i>6. Harbor</i></span><span class="d">신규 Pod의 ImagePullBackOff와 Harbor 401 Unauthorized 이벤트를 확인한다.</span></div></div></div>
+<p class="see">기대 결과 (실제 확인된 오류 패턴): Harbor 매니페스트 HEAD 요청에서 401 Unauthorized 반환</p>
+<div class="code out"><div class="ch"><span>오류 이벤트 요약</span></div><pre>Warning  Failed     kubelet  Failed to pull image "harbor.example.com/ccms/dev-user:&lt;tag&gt;":
+  rpc error: code = Unknown desc = failed to pull and unpack image ...
+  unexpected status from HEAD request to https://harbor.example.com/v2/ccms/dev-user/manifests/&lt;tag&gt;: 401 Unauthorized
+Warning  Failed     kubelet  Error: ImagePullBackOff</pre></div>
+</article>
+<article>
+<h3>2-3 imagePullSecrets 미사용 확인 및 워커 노드 인증 경로 특정</h3>
+<div class="step-box"><p>3번 Pod가 4번 클러스터 Secret을 참조하지 않음을 확인하고, 실제 인증 경로인 5번 워커 노드 containerd 설정으로 범위를 좁힌다.</p><p class="cd">실행 위치: k8s-deploy · 네임스페이스 <code>dev</code></p></div>
+<div class="smap st" aria-label="2-3 단계 현재 위치 지도"></div>
+<p><b>목적.</b> Kubernetes 이미지 Pull 인증 우선순위(1순위 Pod/SA <code>imagePullSecrets</code> → 2순위 노드 런타임 설정)에 따라 클러스터 Secret 유무를 먼저 배제한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · Pod의 imagePullSecrets 필드 조회</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl get pod -n dev &lt;new-pod&gt; \
+  -o jsonpath='{.spec.imagePullSecrets[*].name}'</pre></div><div class="cp-map s"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 확인하는 부분: 3. 신규 Pod, 4. PullSecret"><g class=""><rect x="20" y="2" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="2" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="38" width="280" height="28" rx="6"/></g><g class="see"><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">확인하는 부분</span><span class="n"><i>3. 신규 Pod</i>, <i>4. PullSecret</i></span><span class="d">Pod의 imagePullSecrets가 비어 있음을 확인해 워커 노드 경로로 좁힌다.</span></div></div></div>
+<p class="see">기대 결과 (확인 값): 출력 없음 (Helm 설정 <code>imagePullSecret.create: false</code>, 클러스터에 해당 Secret 없음)</p>
+<div class="code out"><div class="ch"><span>확인 결과</span></div><pre>(빈 출력 — imagePullSecrets 미지정 → 워커 노드 containerd 인증 경로 사용)</pre></div>
+<p class="note"><b>동작 원리.</b> <code>kubelet</code>이 CRI <code>PullImage</code> 호출 시 자격 증명을 넘기지 않으면, <code>containerd</code>는 로컬 <code>/etc/containerd/config.toml</code>에서 대상 호스트의 <code>auth</code> 블록을 찾아 인증을 시도한다.</p>
+</article>
+<article>
+<h3>2-4 워커 노드 containerd 인증 갱신 및 복구 검증 (Before 긴급 조치)</h3>
+<div class="step-box"><p>5번 /etc/containerd/config.toml의 Harbor 인증을 갱신하고 재시작해 6번 Harbor 응답을 200 OK로 회복시킨다.</p><p class="cd">실행 위치: 각 워커 노드 (k8s-worker-1, k8s-worker-2 ...) · 편집 전 백업 권장</p></div>
+<div class="smap st" aria-label="2-4 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 장애 상태의 <code>dev</code>/<code>stg</code> 배포를 즉시 정상화한다. 단, 노드 직접 편집·재시작의 프로덕션 리스크를 인지하고 백업 후 진행한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-worker-1 · config.toml 백업 및 Harbor auth 블록 갱신 (편집 후 재시작 전까지 미반영)</span><button type="button" class="cp">복사</button></div><pre tabindex="0">sudo cp /etc/containerd/config.toml /etc/containerd/config.toml.bak
+sudo vi /etc/containerd/config.toml
+# [plugins."io.containerd.grpc.v1.cri".registry.configs."harbor.example.com".auth]
+#   username = "&lt;Harbor 계정&gt;"
+#   password = "&lt;변경된 비밀번호&gt;"</pre></div><div class="cp-map"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 만드는 부분: 5. config.toml"><g class=""><rect x="20" y="2" width="134" height="28" rx="6"/><text x="29" y="21">1. GitLab</text></g><g class=""><rect x="166" y="2" width="134" height="28" rx="6"/><text x="175" y="21">2. Argo CD</text></g><g class=""><rect x="20" y="38" width="280" height="28" rx="6"/><text x="29" y="57">3. 신규 Pod</text></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/><text x="29" y="93">4. PullSecret</text></g><g class="do"><rect x="166" y="74" width="134" height="28" rx="6"/><text x="175" y="93">5. config.toml</text></g><g class="ref"><rect x="20" y="110" width="280" height="28" rx="6"/><text x="29" y="129">6. Harbor</text></g><path d="M300 88.0H312V124.0H302M308 119.0L302 124.0L308 129.0"/></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>5. config.toml</i></span><span class="d"><code>registry.configs.&quot;harbor.example.com&quot;</code> → 6. Harbor</span><span class="d">파일만 수정한 상태이며 아직 적용되지 않았다. containerd 재시작 후 반영된다.</span></div></div></div>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-worker-1 · containerd 재시작 및 dev/stg Pod 복구 확인</span><button type="button" class="cp">복사</button></div><pre tabindex="0">sudo systemctl restart containerd
+sudo systemctl status containerd --no-pager
+kubectl get pods -n dev -l app=ccms-dev-user -o wide
+kubectl get pods -n stg -l app=ccms-dev-user -o wide</pre></div><div class="cp-map s"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 만드는 부분: 5. config.toml. 확인하는 부분: 3. 신규 Pod, 6. Harbor"><g class=""><rect x="20" y="2" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="2" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="38" width="280" height="28" rx="6"/></g><g class=""><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class="do"><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class="see"><rect x="20" y="110" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>5. config.toml</i></span><span class="h">확인하는 부분</span><span class="n"><i>3. 신규 Pod</i>, <i>6. Harbor</i></span><span class="d">런타임을 재시작해 새 Harbor 인증을 반영하고 dev/stg Pod 기동을 확인한다.</span></div></div></div>
+<div class="warn"><b>프로덕션 3대 리스크.</b> ① <code>config.toml</code> 평문 계정 노출 및 모든 네임스페이스 공유, ② 노드 증설·교체 시 설정 유실로 401 재발, ③ TOML 오타 또는 <code>containerd</code> 재시작 시 노드 <code>NotReady</code> 위험.</div>
+</article>
+<article>
+<h3>2-5 정석 개선안 (After): Harbor Robot Account + imagePullSecrets</h3>
+<div class="step-box"><p>5번 노드 파일 의존을 제거(gone)하고, 4번 위치에 Pull 전용 Robot Account Secret을 네임스페이스별로 선언해 3번 Pod에 연결한다.</p><p class="cd">실행 위치: k8s-deploy · 대상 네임스페이스 <code>dev</code>, <code>stg</code> 분리 적용</p></div>
+<div class="smap st" aria-label="2-5 단계 현재 위치 지도"></div>
+<p><b>목적.</b> 개인 계정·노드 파일·런타임 재시작 의존을 제거하고, 노드 증설에도 깨지지 않는 선언적 인증 체계로 전환한다.</p>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · 네임스페이스별 Pull 전용 Robot Account Secret 매니페스트 생성</span><button type="button" class="cp">복사</button></div><pre tabindex="0">kubectl create secret docker-registry harbor-pull-secret \
+  --namespace dev \
+  --docker-server=harbor.example.com \
+  --docker-username='robot$ccms+k8s-pull' \
+  --docker-password="$HARBOR_ROBOT_TOKEN" \
+  --dry-run=client -o yaml &gt; harbor-pull-secret.yaml</pre></div><div class="cp-map"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 만드는 부분: 4. PullSecret"><g class=""><rect x="20" y="2" width="134" height="28" rx="6"/><text x="29" y="21">1. GitLab</text></g><g class=""><rect x="166" y="2" width="134" height="28" rx="6"/><text x="175" y="21">2. Argo CD</text></g><g class=""><rect x="20" y="38" width="280" height="28" rx="6"/><text x="29" y="57">3. 신규 Pod</text></g><g class="do"><rect x="20" y="74" width="134" height="28" rx="6"/><text x="29" y="93">4. PullSecret</text></g><g class=""><rect x="166" y="74" width="134" height="28" rx="6"/><text x="175" y="93">5. config.toml</text></g><g class="ref"><rect x="20" y="110" width="280" height="28" rx="6"/><text x="29" y="129">6. Harbor</text></g><path d="M20 88.0H8V124.0H18M12 119.0L18 124.0L12 129.0"/></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>4. PullSecret</i></span><span class="d"><code>--docker-server</code> → 6. Harbor</span><span class="d">파일만 만든 상태이며 아직 적용되지 않았다. Pull 전용 Robot Account로 Secret 초안을 생성한다.</span></div></div></div>
+<div class="cm"><div class="code"><div class="ch"><span>k8s-deploy · Sealed Secrets 암호화 또는 클러스터 반영 및 ServiceAccount 연결</span><button type="button" class="cp">복사</button></div><pre tabindex="0"># 폐쇄망 GitOps 권장: kubeseal로 암호화해 Git 커밋
+kubeseal --format yaml &lt; harbor-pull-secret.yaml &gt; sealed-harbor-pull-secret.yaml
+rm -f harbor-pull-secret.yaml
+
+# 워크로드 values-dev.yaml 또는 ServiceAccount에 Secret 이름 지정
+kubectl patch serviceaccount default -n dev \
+  -p '{"imagePullSecrets": [{"name": "harbor-pull-secret"}]}'</pre></div><div class="cp-map s"><svg viewBox="0 0 320 140" role="img" aria-label="전체 그림에서 만드는 부분: 4. PullSecret, 3. 신규 Pod. 삭제하는 부분: 5. config.toml"><g class=""><rect x="20" y="2" width="134" height="28" rx="6"/></g><g class=""><rect x="166" y="2" width="134" height="28" rx="6"/></g><g class="do"><rect x="20" y="38" width="280" height="28" rx="6"/></g><g class="do"><rect x="20" y="74" width="134" height="28" rx="6"/></g><g class="gone"><rect x="166" y="74" width="134" height="28" rx="6"/></g><g class=""><rect x="20" y="110" width="280" height="28" rx="6"/></g></svg><div class="t"><span class="h">만드는 부분</span><span class="n"><i>4. PullSecret</i>, <i>3. 신규 Pod</i></span><span class="h">삭제하는 부분</span><span class="n"><i>5. config.toml</i></span><span class="d">암호화한 SealedSecret을 GitOps에 반영하고 노드 평문 설정 의존을 제거한다.</span></div></div></div>
+<p class="note"><b>효과.</b> Secret만 교체하면 모든 워커 노드의 신규 Pod에 즉시 반영되며, <code>containerd</code> 재시작이나 워커 노드 SSH 접속이 전혀 필요 없다.</p>
+</article>
+<div class="ctrls">
+<label><input type="checkbox" id="dn"> 완료</label>
+<button type="button" id="lp">이전 단계</button>
+<button type="button" id="ln">다음 단계</button>
+</div>
+</div>
+</section>
+
+<section class="pan">
+<div>
+<h2>Before vs After 인증 아키텍처 비교</h2>
+<p>긴급 복구(Before)와 프로덕션 표준(After)의 차이를 운영 보안·확장성·갱신 영향도 기준으로 정리했다.</p>
+<div class="tbl"><table>
+<thead><tr><th>비교 항목</th><th>Before (당시 긴급 조치)</th><th>After (프로덕션 정석 설계)</th></tr></thead>
+<tbody>
+<tr><td>레지스트리 계정</td><td>개인/공용 Harbor 계정</td><td><strong>Harbor Robot Account</strong> (프로젝트·Pull 전용 최소 권한)</td></tr>
+<tr><td>GitOps 저장소 인증</td><td>개인 GitLab 비밀번호</td><td>GitLab <strong>Deploy Token</strong> (Read-Only)</td></tr>
+<tr><td>인증 전달 경로</td><td>워커 노드 <code>/etc/containerd/config.toml</code></td><td>네임스페이스별 <code>imagePullSecrets</code></td></tr>
+<tr><td>노드 증설·교체</td><td>새 노드에 설정 누락 → 401 재발</td><td>클러스터 리소스 기반 → 추가 작업 불필요</td></tr>
+<tr><td>비밀번호·토큰 갱신</td><td>워커 노드별 SSH + <code>containerd</code> 재시작</td><td>Secret 갱신만으로 즉시 반영 (런타임 재시작 없음)</td></tr>
+<tr><td>시크릿 보관·회전</td><td>노드 로컬 파일 평문 보관</td><td><strong>Sealed Secrets</strong>(폐쇄망 GitOps) 또는 <strong>ESO</strong>(Vault/KMS 회전)</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section>
+<div>
+<h2>핵심 이해 확인</h2>
+<p>각 문항에서 가장 정확한 답을 선택하면 해설이 표시됩니다.</p>
+<div id="quiz"></div>
+</div>
+</section>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+function draw(g){
+ let s=g.querySelector('svg');if(!s){s=document.createElementNS(NS,'svg');s.setAttribute('aria-hidden','true');g.append(s)}s.textContent='';
+ const o=g.getBoundingClientRect(),C=[...g.querySelectorAll('.sc')].map(c=>c.getBoundingClientRect()),L=Math.min(...C.map(c=>c.left))-o.left,R=Math.max(...C.map(c=>c.right))-o.left,M=(L+R)/2;
+ const box=r=>{const c=r.closest('.sc'),b=c.getBoundingClientRect(),y=r.getBoundingClientRect();return{l:b.left-o.left,r:b.right-o.left,b:b.bottom-o.top,y:(y.top+y.bottom)/2-o.top,w:c.classList.contains('w')}};
+ const add=(d,k)=>{const p=document.createElementNS(NS,'path');p.setAttribute('d',d);p.setAttribute('class',k);s.append(p)};
+ g.querySelectorAll('[data-to]').forEach(r=>r.dataset.to.split(',').forEach(t=>{
+  const [id,side,n=0]=t.trim().split(' '),q=g.querySelector(`[data-id="${id}"]`);if(!q)throw Error('구조 그림에 없는 줄: '+id);
+  const a=box(r),b=box(q),k=(r.classList.contains('a')?'a':'u')+(g.walk?g.walk(r.dataset.id+'>'+id):r.classList.contains('on')?' on':'');
+  if(side==='m'){const right=a.l>M,x0=right?a.l:a.r,x=M+n*14;
+   if(b.w){add(`M${x0} ${a.y}H${x}V${b.b+3}`,k+' ln');add(`M${x-5} ${b.b+9}L${x} ${b.b+2}L${x+5} ${b.b+9}`,k);return}
+   const x1=right?b.r+2:b.l-2,e=right?7:-7;add(`M${x0} ${a.y}H${x}V${b.y}H${x1}`,k+' ln');add(`M${x1+e} ${b.y-5}L${x1} ${b.y}L${x1+e} ${b.y+5}`,k);return}
+  const f=side==='l',x=f?L-16-n*12:R+16+n*12,x1=f?b.l-2:b.r+2,e=f?-7:7;
+  add(`M${f?a.l:a.r} ${a.y}H${x}V${b.y}H${x1}`,k+' ln');add(`M${x1+e} ${b.y-5}L${x1} ${b.y}L${x1+e} ${b.y+5}`,k)}))}
+// 단계 지도: 연결도 src를 복사해 이번 단계의 상자 상태와 줄만 남긴다. p는 {b:{상자:상태}, r:[보일 줄], t:{줄:다른 값}, m:멈춘 이유}
+const ST={now:'이번 단계',ok:'있음',gone:'지금 없음',none:'아직 없음'};
+window.smapStep=(m,src,p)=>{const g=src.querySelector('.sg').cloneNode(true);g.querySelector('svg')?.remove();
+ g.querySelectorAll('.sr').forEach(r=>{const i=r.dataset.id;r.classList.remove('on','dim');if(!p.r.includes(i)){r.remove();return}if(p.t[i])r.textContent=p.t[i];
+  if(r.dataset.to){const to=r.dataset.to.split(',').filter(t=>p.r.includes(t.trim().split(' ')[0]));if(to.length)r.dataset.to=to.join(',');else delete r.dataset.to}});
+ g.querySelectorAll('.sc').forEach(c=>{const k=p.b[c.dataset.b]||'none',e=document.createElement('em');c.classList.remove('cur','dim');c.querySelectorAll('.pt').forEach(x=>x.classList.remove('pt'));c.classList.add(k);e.textContent=k==='x'?p.m:ST[k];c.prepend(e);if(k!=='now')c.querySelector('small').remove()});
+ m.replaceChildren(g);ro.observe(g);draw(g)};
+window.smapWalk=(m,l,i)=>{const g=m.querySelector('.sg'),x=l[i],u=f=>new Set(l.slice(0,i+1).flatMap(w=>w[f])),B=u('b'),R=u('r'),E=u('e');
+ m.classList.toggle('walk',!!x);g.walk=x&&(k=>x.e.includes(k)?' on':E.has(k)?' was':' off');
+ g.querySelectorAll('.sc').forEach(c=>{const b=c.dataset.b;c.classList.toggle('cur',!!x&&x.b.includes(b));c.classList.toggle('dim',!!x&&!B.has(b))});
+ g.querySelectorAll('.sr').forEach(r=>{const d=r.dataset.id;r.classList.toggle('on',!!x&&x.r.includes(d));r.classList.toggle('dim',!!x&&B.has(r.closest('.sc').dataset.b)&&!R.has(d))});
+ g.querySelectorAll('[data-n]').forEach(s=>s.classList.toggle('pt',!!x&&x.p===s.dataset.n));draw(g)};
+window.smapPick=(m,k)=>{m.classList.toggle('pick',k>0);m.querySelectorAll('.sr').forEach(r=>r.classList.toggle('on',k>0&&(r.dataset.k||'').split(' ').includes(String(k))));draw(m.querySelector('.sg'))};
+var ro;const all=()=>document.querySelectorAll('.sg').forEach(draw);ro=new ResizeObserver(e=>e.forEach(x=>draw(x.target)));
+document.querySelectorAll('.sg').forEach(g=>ro.observe(g));all();document.fonts.ready.then(all);
+}
+</script>
+<script>
+function walkInit(root,list,intro){
+ const m=root.querySelector('.smap'),w=root.querySelector('.wk'),es=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;'),wide=()=>getComputedStyle(root).display==='grid';
+ const B=new Set([...m.querySelectorAll('[data-b]')].map(c=>c.dataset.b)),R=new Set([...m.querySelectorAll('[data-id]')].map(r=>r.dataset.id)),
+  E=new Set([...m.querySelectorAll('[data-to]')].flatMap(r=>r.dataset.to.split(',').map(t=>r.dataset.id+'>'+t.trim().split(' ')[0])));
+ list.forEach(x=>[[x.b,B,'상자'],[x.r,R,'줄'],[x.e,E,'선']].forEach(([a,s,k])=>a.forEach(i=>{if(!s.has(i))throw Error(`따라가기 ${x.n}: 그림에 없는 ${k} ${i}`)})));
+ w.innerHTML='<div class="wkb" role="group" aria-label="설명할 번호"></div><div class="wkd" aria-live="polite"></div><div class="wn"><button type="button">이전</button><button type="button">다음</button></div>';
+ const kb=w.children[0],kd=w.children[1],[prev,next]=w.children[2].children;let cur=-1,open=wide();
+ kb.innerHTML=['전체',...list.map(x=>x.n)].map((n,j)=>`<button type="button"${j?` aria-label="${es(list[j-1].h)}"`:''}>${es(n)}</button>`).join('');
+ function go(i,jump){cur=i;const x=list[i];
+  [...kb.children].forEach((b,j)=>{b.classList.toggle('v',j===i+1);b.setAttribute('aria-pressed',j===i+1)});
+  kd.innerHTML=x?`<h3>${es(x.h)}</h3>${x.t}`+(x.v?.length?`<details${open?' open':''}><summary>같아야 하는 값</summary><dl>`+x.v.map(k=>`<dt>${es(k.t)}</dt><dd><code>${es(k.a)}</code><br>= <code>${es(k.b)}</code></dd>`+(k.x?`<dd class="b">다르면: ${es(k.x)}</dd>`:k.i?`<dd>참고: ${es(k.i)}</dd>`:'')).join('')+'</dl></details>':'')
+   :`<h3>처음부터 따라가기</h3><p>${intro}</p><p>"다음"을 누를 때마다 그 부분이 그림에 이어집니다. 굵은 테두리는 지금 설명하는 상자, 흐린 상자는 아직 나오지 않은 상자입니다. 그림의 상자를 눌러도 됩니다.</p>`;
+  const d=kd.querySelector('details');if(d)d.ontoggle=()=>open=d.open;
+  prev.disabled=i<0;next.disabled=i===list.length-1;next.textContent=i<0?'1번부터 시작':'다음';
+  smapWalk(m,list,i);if(!x)return;
+  const q=[...m.querySelectorAll('.sc.cur')].map(c=>c.getBoundingClientRect()),o=m.getBoundingClientRect(),l=q[q.length-1];
+  if(m.scrollWidth>m.clientWidth)m.scrollLeft+=l.left+l.width/2-o.left-o.width/2;
+  if(!jump)return;
+  // 지금 상자가 화면 밖이거나 글 칸에 가리면 보이는 곳으로 옮긴다
+  const top=Math.min(...q.map(r=>r.top)),bot=Math.max(...q.map(r=>r.bottom)),k=w.getBoundingClientRect(),t=wide()?20:Math.max(k.height,k.bottom)+12;
+  if(top<t||bot>innerHeight-10)scrollBy({top:top-t-(wide()?Math.max(0,(innerHeight-bot+top)/3):0),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+ kb.onclick=e=>{const j=[...kb.children].indexOf(e.target.closest('button'));if(j>=0)go(j-1,1)};
+ prev.onclick=()=>go(cur-1,1);next.onclick=()=>go(cur+1,1);
+ m.querySelectorAll('.sc').forEach(c=>{if(list.some(x=>x.b.includes(c.dataset.b)))c.dataset.go=''});
+ m.addEventListener('click',e=>{const c=e.target.closest('.sc[data-go]');if(!c)return;const s=e.target.closest('[data-n]')?.dataset.n;go(list.findIndex(x=>s?x.n===s:x.b.includes(c.dataset.b)))});
+ go(-1)}
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),KEY="flow-lab-pm02-gitops-harbor-401";
+const F=[{"n": "GitLab 저장소 연결", "g": "Git 저장소 URL", "s": "Argo CD Repo Credential", "o": "최신 매니페스트 커밋 조회", "w": "Argo CD가 등록된 인증 정보로 GitLab 저장소에 접속해 변경된 배포 매니페스트를 가져온다.", "b": "1차 장애: GitLab 비밀번호 변경이 기존 저장소 연결에 반영되지 않아 Settings > Repositories가 Failed 상태가 되고 배포가 중단된다.", "mk": 0}, {"n": "Argo CD Sync", "g": "Git 매니페스트", "s": "Argo CD Application", "o": "Deployment · 신규 Pod 스펙 반영", "w": "저장소 연결이 복구되면 Argo CD Application Controller가 클러스터에 새 이미지 태그를 반영한다.", "b": "동기화가 진행되지 않으면 클러스터 워크로드에 새 버전이 전달되지 않는다.", "mk": 0}, {"n": "스케줄링·CRI 호출", "g": "신규 Pod(ccms-dev-user)", "s": "kube-scheduler · kubelet", "o": "워커 노드 CRI PullImage 요청", "w": "신규 Pod가 워커 노드에 배정되면 kubelet이 컨테이너 런타임(containerd)에 이미지 Pull을 요청한다.", "b": "노드가 NotReady이거나 리소스가 부족하면 Pod가 Pending 상태에서 멈춘다.", "mk": 1}, {"n": "imagePullSecrets 확인", "g": "Pod spec.imagePullSecrets", "s": "네임스페이스 Secret", "o": "미지정 시 노드 런타임 설정으로 폴백", "w": "kubelet은 Pod와 ServiceAccount의 imagePullSecrets를 먼저 확인한다. 이 환경은 imagePullSecret.create: false라 빈 목록이었다.", "b": "Secret이 없어도 요청이 즉시 중단되지 않고 워커 노드 containerd 정적 인증 설정으로 폴백한다(soft).", "soft": true, "mk": 2}, {"n": "containerd Harbor 인증", "g": "harbor.example.com/ccms/dev-user:<tag>", "s": "/etc/containerd/config.toml", "o": "HEAD /v2/.../manifests/<tag> 200 OK", "w": "containerd가 호스트 키(\"harbor.example.com\")에 일치하는 auth 블록을 읽어 Harbor에 매니페스트 조회 요청을 보낸다.", "b": "2차 장애: 구 Harbor 비밀번호가 남아 있어 HEAD .../v2/ccms/dev-user/manifests/<tag>: 401 Unauthorized → ImagePullBackOff가 발생한다.", "mk": 3}, {"n": "이미지 적재·Pod 기동", "g": "Harbor 이미지 레이어", "s": "containerd · kubelet", "o": "dev / stg 신규 Pod Running", "w": "인증이 통과하면 containerd가 이미지를 적재하고 dev·stg 환경의 신규 Pod가 정상 기동한다.", "b": "컨테이너 런타임 재시작 중 TOML 문법 오류가 있으면 노드 전체가 NotReady로 빠질 수 있다.", "mk": 3}];
+const L=[{"t": "2-1 GitLab 복구", "now": [0, 1], "say": "①② Argo CD 저장소 연결 Failed 상태를 확인하고 인증 갱신으로 동기화를 재개한다."}, {"t": "2-2 401 이벤트 추적", "now": [2], "say": "③ 신규 Pod의 ImagePullBackOff(401 Unauthorized) 이벤트로 실패 구간을 Pull 단계로 좁힌다."}, {"t": "2-3 Secret 경로 확인", "now": [3], "say": "④ imagePullSecrets 미지정(imagePullSecret.create: false)을 확인해 노드 containerd를 원인으로 특정한다."}, {"t": "2-4 containerd 복구", "now": [4, 5], "say": "⑤⑥ 워커 노드 /etc/containerd/config.toml 인증 갱신 및 재시작으로 dev/stg를 정상화한다(Before 긴급 조치)."}, {"t": "2-5 정석 개선안", "now": [0, 3, 4, 5], "say": "After: Harbor Robot Account(Pull 전용) + 네임스페이스별 imagePullSecrets + Sealed Secrets/ESO 로테이션."}];
+const P=[{"b": {"git": "ok", "argo": "now"}, "r": ["git.url", "git.pw", "argo.url"], "t": {"argo.url": "Settings > Repositories: Failed → Successful"}, "m": ""}, {"b": {"git": "ok", "argo": "ok", "pod": "x", "har": "x"}, "r": ["argo.url", "pod.img", "har.req", "har.auth"], "t": {"har.auth": "응답: 401 Unauthorized (ImagePullBackOff)"}, "m": "Pull 401"}, {"b": {"git": "ok", "argo": "ok", "pod": "ok", "sec": "gone", "ctd": "now"}, "r": ["pod.sec", "sec.flag", "pod.img", "ctd.host"], "t": {}, "m": ""}, {"b": {"git": "ok", "argo": "ok", "pod": "ok", "sec": "gone", "ctd": "now", "har": "now"}, "r": ["ctd.host", "ctd.pw", "har.req", "har.auth"], "t": {"har.auth": "응답: 200 OK (dev/stg 신규 Pod 정상)"}, "m": ""}, {"b": {"git": "ok", "argo": "ok", "pod": "now", "sec": "now", "ctd": "gone", "har": "ok"}, "r": ["pod.sec", "sec.flag", "pod.img", "har.req"], "t": {"pod.sec": "spec.imagePullSecrets: [{name: harbor-pull-secret}]", "sec.flag": "Robot Account Pull-only Secret (SealedSecret/ESO)"}, "m": ""}];
+const W=[{"n": "1", "h": "1. GitLab 저장소", "t": "<p>계정 비밀번호가 변경되면서 <b>GitLab 저장소</b>의 유효 자격 증명이 바뀌었습니다. 이 시점부터 기존 비밀번호를 사용하는 외부 클라이언트는 저장소 접근에 실패합니다.</p><p>아직 Argo CD에 등록된 기존 저장소 연결에는 이전 비밀번호가 그대로 남아 있습니다.</p>", "b": ["git"], "r": ["git.url", "git.pw"], "e": []}, {"n": "2", "h": "2. Argo CD 저장소·App", "t": "<p><b>Argo CD</b> <code>Settings &gt; Repositories</code>에서 대상 GitLab 연결이 <code>Failed</code> 상태임을 확인하고 새 인증 정보로 갱신했습니다. 연결이 <code>Connection Successful</code>로 돌아오면서 중단되었던 Application Sync가 재개되었습니다.</p><p>이제 클러스터에 새 매니페스트가 반영되지만, 신규 Pod가 이미지를 정상적으로 내려받을 수 있는지는 아직 확인되지 않았습니다.</p>", "b": ["argo"], "r": ["git.url", "argo.url"], "e": ["git.url>argo.url"], "v": [{"t": "GitLab 인증 일치", "a": "GitLab 현재 비밀번호/토큰", "b": "Argo CD 저장소 연결 인증 정보", "x": "Argo CD 저장소 연결이 Failed로 멈춰 배포가 진행되지 않습니다."}]}, {"n": "3", "h": "3. 신규 Pod(ccms-dev-user)", "t": "<p>Argo CD Sync로 생성된 <code>dev</code> 환경의 <b>신규 Pod(<code>ccms-dev-user</code>)</b>가 <code>harbor.example.com/ccms/dev-user:&lt;tag&gt;</code> 이미지를 끌어오다 <code>ImagePullBackOff (401)</code>로 멈췄습니다.</p><p>빌드와 Harbor Push, Argo CD Sync는 모두 성공했으므로, 먼저 이 Pod가 클러스터 Secret(<code>imagePullSecrets</code>)을 참조하는지 확인해야 합니다.</p>", "b": ["pod"], "r": ["argo.url", "pod.img", "pod.sec"], "e": ["argo.url>pod.img"]}, {"n": "4", "h": "4. imagePullSecrets (미생성)", "t": "<p><code>kubectl get pod -o jsonpath</code>로 조회한 결과 <code>spec.imagePullSecrets</code>가 비어 있었고, 배포 설정도 <code>imagePullSecret.create: false</code>였습니다. 클러스터에는 Harbor용 Secret이 존재하지 않았습니다.</p><p>Kubernetes는 <code>imagePullSecrets</code>가 비어 있으면 즉시 실패하지 않고 워커 노드 컨테이너 런타임의 레지스트리 설정으로 폴백합니다. 다음으로 워커 노드를 확인해야 합니다.</p>", "b": ["sec"], "r": ["pod.sec", "sec.flag"], "e": ["pod.sec>sec.flag"]}, {"n": "5", "h": "5. /etc/containerd/config.toml", "t": "<p>워커 노드의 <b><code>/etc/containerd/config.toml</code></b>에서 <code>registry.configs.\"harbor.example.com\".auth</code> 블록에 변경 전 Harbor 비밀번호가 남아 있음을 확인했습니다. 이 값을 갱신하고 <code>containerd</code>를 재시작했습니다.</p><p>이제 워커 노드가 갱신된 자격 증명으로 Harbor에 다시 요청했을 때 <code>200 OK</code>가 떨어지는지 확인해야 합니다.</p>", "b": ["ctd"], "r": ["pod.img", "ctd.host", "ctd.pw"], "e": ["pod.img>ctd.host"], "v": [{"t": "레지스트리 호스트 키", "a": "Pod image의 harbor.example.com", "b": "config.toml의 registry.configs.\"harbor.example.com\"", "x": "호스트가 일치하지 않아 인증 블록이 적용되지 않습니다."}]}, {"n": "6", "h": "6. Harbor 레지스트리", "t": "<p><b>Harbor 레지스트리</b>가 <code>HEAD /v2/ccms/dev-user/manifests/&lt;tag&gt;</code> 요청을 정상 인증(<code>200 OK</code>)하면서 <code>dev</code>와 <code>stg</code>의 신규 Pod Pull과 배포가 정상화되었습니다.</p><p>개선안에서는 노드 <code>config.toml</code> 대신 4번 위치에 Harbor Robot Account 기반 네임스페이스별 <code>imagePullSecrets</code>를 두어 평문·노드 유실·런타임 재시작 리스크를 제거합니다.</p>", "b": ["har"], "r": ["ctd.host", "ctd.pw", "har.req", "har.auth"], "e": ["ctd.host>har.req", "ctd.pw>har.auth"], "v": [{"t": "Harbor 인증 일치", "a": "Harbor 계정/로봇 토큰", "b": "containerd(또는 imagePullSecrets) 자격 증명", "x": "401 Unauthorized가 반환되어 ImagePullBackOff로 멈춥니다."}]}];
+const Q=[{"q": "빌드, Harbor Push, Argo CD Sync가 모두 성공했는데 신규 Pod만 401 Unauthorized로 실패한 직접적 원인은?", "o": ["Argo CD가 컨테이너 이미지를 직접 다운로드하지 못해서", "Pod에 imagePullSecrets가 없어 워커 노드 containerd가 config.toml의 이전 Harbor 비밀번호로 Pull을 시도했기 때문", "Harbor가 Pull 포트(:55000)를 지원하지 않기 때문"], "a": 1, "e": "Git Sync와 이미지 Pull은 인증 주체가 다르다. imagePullSecrets가 비어 있으면 kubelet이 자격 증명을 넘기지 못해 워커 노드 containerd 설정이 사용된다."}, {"q": "워커 노드 /etc/containerd/config.toml에 Harbor 계정을 직접 넣는 방식의 프로덕션 리스크가 아닌 것은?", "o": ["노드 증설이나 교체 시 설정이 유실되어 401 장애가 재발한다.", "노드 전역 평문 설정이라 모든 네임스페이스 Pod가 동일 레지스트리 권한을 공유한다.", "Argo CD가 자동으로 config.toml을 Git 저장소에 커밋한다."], "a": 2, "e": "Argo CD는 워커 노드 로컬 파일을 Git에 커밋하지 않는다. 평문 노출·테넌트 격리 붕괴·노드 증설 시 유실·런타임 재시작 영향이 핵심 리스크다."}, {"q": "외부 KMS나 Vault가 없는 폐쇄망 GitOps 환경에서 imagePullSecrets를 안전하게 선언적으로 관리하는 조합은?", "o": ["Harbor Robot Account(Pull 전용) + kubeseal(Sealed Secrets) + 마스터 키 백업", "개인 계정의 평문 Secret YAML을 Git에 직접 커밋", "모든 워커 노드에 root 비밀번호를 동일하게 설정"], "a": 0, "e": "Pull 전용 Robot Account로 권한을 최소화하고, Sealed Secrets로 암호화해 GitOps에 보관하면 외부 KMS 없이도 안전하게 선언적 관리가 가능하다."}];
+let S={i:0,m:-1,n:0,d:{}};
+document.documentElement.style.setProperty('--n',F.length);
+const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+$('miss').innerHTML='<option value="-1">정상</option>'+F.map((x,i)=>`<option value="${i}">${esc(x.s)} 이상</option>`).join('');
+$('tabs').innerHTML=L.map((x,i)=>`<button type="button" data-step="${i}">${esc(x.t)}</button>`).join('');
+
+function draw(){
+ const stop=S.m>=0&&!F[S.m].soft?S.m:99;
+ S.i=Math.min(S.i,stop);
+ const t=F[S.i];
+ $('line').innerHTML=F.map((x,i)=>`<li data-i="${i}" class="${i===S.i?'cur ':''}${i===stop?'stop':i>stop?'off':''}"><button type="button" aria-label="${i+1}번 구간">${i===stop?'×':i+1}</button><b>${esc(x.n)}</b><small>참조</small><code>${i===S.m?'없음':esc(x.s)}</code><small>출력</small><code>${i===stop?'전달 중단':esc(x.o)}</code></li>`).join('');
+ $('dt').textContent=(S.i+1)+'. '+t.n;
+ $('d1').textContent=t.g;
+ $('d2').textContent=t.s;
+ $('d3').textContent=S.i===stop?'전달 중단':t.o;
+ $('why').textContent=t.w;
+ $('res').textContent=S.m<0?'':F[S.m].b;
+ $('mk').dataset.step=t.mk;
+ $('mk').textContent='관련 단계 '+L[t.mk].t+' 보기';
+ $('pv').disabled=!S.i;
+ $('nx').disabled=S.i>=Math.min(F.length-1,stop);
+ $('miss').value=S.m;
+}
+
+function step(n,jump){
+ S.n=Math.max(0,Math.min(L.length-1,n));
+ const arts=document.querySelectorAll('#lab article');
+ arts.forEach((a,i)=>a.hidden=i!==S.n);
+ [...$('tabs').children].forEach((b,i)=>b.className=(i===S.n?'v ':'')+(S.d[i]?'d':''));
+ document.querySelector('#mini ol').innerHTML=F.map((x,i)=>`<li class="${L[S.n].now.includes(i)?'now':L.slice(0,S.n).some(l=>l.now.includes(i))?'f':''}"><i></i>${esc(x.n)}</li>`).join('');
+ $('say').textContent=L[S.n].say;
+ $('dn').checked=!!S.d[S.n];
+ $('lp').disabled=!S.n;
+ $('ln').disabled=S.n===L.length-1;
+ const curArt=arts[S.n];
+ const stEl=curArt&&curArt.querySelector('.st');
+ if(stEl&&P[S.n])smapStep(stEl,$('ky'),P[S.n]);
+ try{localStorage.setItem(KEY,JSON.stringify({n:S.n,d:S.d}))}catch(e){}
+ if(jump)$('tabs').scrollIntoView();
+}
+
+$('miss').onchange=e=>{S.m=+e.target.value;S.i=Math.max(0,S.m);draw()};
+$('pv').onclick=()=>{S.i--;draw()};
+$('nx').onclick=()=>{S.i++;draw()};
+$('line').onclick=e=>{const l=e.target.closest('li');if(l){S.i=+l.dataset.i;draw()}};
+$('lp').onclick=()=>step(S.n-1,1);
+$('ln').onclick=()=>step(S.n+1,1);
+$('dn').onchange=e=>{S.d[S.n]=e.target.checked;step(S.n)};
+$('themeBtn').onclick=()=>{
+ const r=document.documentElement;
+ const cur=r.dataset.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+ r.dataset.theme=cur==='dark'?'light':'dark';
+};
+
+document.onclick=e=>{
+ const s=e.target.closest('[data-step]');if(s)return step(+s.dataset.step,1);
+ const c=e.target.closest('.cp');if(!c)return;
+ const p=c.closest('.code').querySelector('pre'),say=t=>{c.textContent=t;setTimeout(()=>c.textContent='복사',1500)},sel=()=>{getSelection().selectAllChildren(p);say('선택됨')};
+ try{navigator.clipboard.writeText(p.textContent).then(()=>say('복사됨'),sel)}catch(x){sel()}
+};
+
+$('quiz').innerHTML=Q.map((q,qi)=>`<div class="qcard" data-q="${qi}"><p>Q${qi+1}. ${esc(q.q)}</p><div class="qopts">${q.o.map((o,oi)=>`<button type="button" data-o="${oi}">${esc(o)}</button>`).join('')}</div><div class="qmsg" aria-live="polite"></div></div>`).join('');
+$('quiz').onclick=e=>{
+ const btn=e.target.closest('button[data-o]');if(!btn)return;
+ const card=btn.closest('.qcard'),q=Q[+card.dataset.q],oi=+btn.dataset.o;
+ card.querySelectorAll('button').forEach((b,j)=>{b.classList.remove('ok','no');if(j===q.a)b.classList.add('ok');else if(j===oi)b.classList.add('no')});
+ const msg=card.querySelector('.qmsg');
+ msg.className='qmsg '+(oi===q.a?'ok':'no');
+ msg.textContent=(oi===q.a?'정답입니다. ':'오답입니다. ')+q.e;
+};
+
+walkInit($('wkw'),W,"GitLab 비밀번호 변경이 Argo CD Sync 중단과 워커 노드 Harbor Pull 401 장애로 이어진 경로를 1번부터 6번까지 순서대로 따라갑니다.");
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+draw();
+step(S.n);
+}
+</script>
+</body>
+</html>
